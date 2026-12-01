@@ -273,25 +273,35 @@ def _run_bounded_subprocess_raw(
     timed_out = False
     limit_exceeded = False
     selector = selectors.DefaultSelector()
+    deadline = time.monotonic() + timeout
+    stdin_view = memoryview(stdin.encode("utf-8", "replace")) if stdin else memoryview(b"")
+    stdin_offset = 0
+
+    def _close_stdin() -> None:
+        if proc.stdin is None:
+            return
+        try:
+            selector.unregister(proc.stdin)
+        except (KeyError, ValueError, OSError):
+            pass
+        try:
+            proc.stdin.close()
+        except OSError:
+            pass
 
     try:
-        if stdin and proc.stdin is not None:
-            try:
-                proc.stdin.write(stdin.encode("utf-8", "replace"))
-            except BrokenPipeError:
-                pass
-            finally:
-                try:
-                    proc.stdin.close()
-                except OSError:
-                    pass
+        if proc.stdin is not None:
+            if len(stdin_view) > 0:
+                os.set_blocking(proc.stdin.fileno(), False)
+                selector.register(proc.stdin, selectors.EVENT_WRITE, data="stdin")
+            else:
+                _close_stdin()
 
         for stream_name, pipe in (("stdout", proc.stdout), ("stderr", proc.stderr)):
             if pipe is not None:
                 os.set_blocking(pipe.fileno(), False)
                 selector.register(pipe, selectors.EVENT_READ, data=stream_name)
 
-        deadline = time.monotonic() + timeout
         while selector.get_map():
             remaining = deadline - time.monotonic()
             if remaining <= 0:
@@ -301,6 +311,20 @@ def _run_bounded_subprocess_raw(
             for key, _mask in events:
                 stream_name = str(key.data)
                 fd = key.fileobj.fileno()  # type: ignore[union-attr]
+                if stream_name == "stdin":
+                    try:
+                        written = os.write(
+                            fd, stdin_view[stdin_offset : stdin_offset + _READ_CHUNK_BYTES]
+                        )
+                    except BlockingIOError:
+                        continue
+                    except (BrokenPipeError, OSError):
+                        _close_stdin()
+                        continue
+                    stdin_offset += written
+                    if stdin_offset >= len(stdin_view):
+                        _close_stdin()
+                    continue
                 try:
                     chunk = os.read(fd, _READ_CHUNK_BYTES)
                 except BlockingIOError:
