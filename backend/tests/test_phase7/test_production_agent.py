@@ -758,12 +758,12 @@ async def test_promotion_requires_reproduction_evidence_and_cannot_verify() -> N
     hyp.supporting_evidence_ids = (http.id,)
     second = promote_hypothesis(session, hyp)
     assert second.id == first.id
-    assert second.status.value == "corroborated"
+    assert second.status.value == "potential"
     with pytest.raises(RestrictedActivityError):
         require_not_verify("verify_finding")
     blocked = apply_reproduction(session, hyp, outcome=ReproductionOutcome.REPRODUCED)
     assert blocked is not None
-    assert blocked.status.value == "corroborated"
+    assert blocked.status.value == "potential"
     assert hyp.status is HypothesisStatus.REQUIRES_REPRODUCTION
     reproduced = apply_reproduction(
         session,

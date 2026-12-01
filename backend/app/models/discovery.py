@@ -17,6 +17,7 @@ from sqlalchemy import (
     DateTime,
     Float,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
@@ -162,24 +163,27 @@ class AutonomousAnalysisRun(Base):
     """
 
     __tablename__ = "autonomous_analysis_runs"
+    __table_args__ = (
+        Index("ix_autonomous_runs_candidate_id", "candidate_id"),
+        Index("ix_autonomous_runs_project_id", "project_id"),
+        Index("ix_autonomous_runs_status", "status"),
+    )
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     candidate_id: Mapped[UUID] = mapped_column(
         ForeignKey("repository_candidates.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
     # Nullable FK — set once the Project/Analysis has been created for this run
     project_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("projects.id", ondelete="SET NULL"),
         nullable=True,
-        index=True,
     )
 
     # State machine
     # queued → screening → acquiring → static_analyzing → ai_analyzing →
     # finding_validation → completed | failed | cancelled | inconclusive
-    status: Mapped[str] = mapped_column(String(30), nullable=False, default="queued", index=True)
+    status: Mapped[str] = mapped_column(String(30), nullable=False, default="queued")
     current_stage: Mapped[str | None] = mapped_column(String(30), nullable=True)
 
     # Snapshot

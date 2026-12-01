@@ -1,16 +1,8 @@
-"""Per-process token-bucket / sliding-window rate limiter for active testing.
-
-This limiter is **in-memory and per process**. Multiple API workers do not
-share a global per-target budget. Production/live deployments must either:
-
-* run a single worker, or
-* put a shared limiter (Redis, database, or reverse-proxy) in front of BugForge.
-
-Do not treat these counters as cluster-wide guarantees.
-"""
+"""Local preflight limit. GatedHttpClient also requires a committed shared reservation."""
 
 from __future__ import annotations
 
+import math
 import time
 from collections import deque
 from collections.abc import Callable
@@ -40,20 +32,15 @@ class RateLimiter:
 
     def check(self) -> RateLimitDecision:
         now = self._monotonic()
-        window = 1.0
+        rate = self.limits.requests_per_second
+        if not math.isfinite(rate) or rate <= 0:
+            return RateLimitDecision(False, "Invalid request rate")
+        window = max(1.0, 1.0 / rate)
+        if not math.isfinite(window):
+            return RateLimitDecision(False, "Invalid request rate")
         while self._times and now - self._times[0] >= window:
             self._times.popleft()
         max_per_window = max(1, int(self.limits.requests_per_second))
-        # Allow fractional rps by scaling: rps=0.5 → 1 request / 2s handled via retry.
-        if self.limits.requests_per_second < 1:
-            if self._times and now - self._times[-1] < (1.0 / self.limits.requests_per_second):
-                wait = (1.0 / self.limits.requests_per_second) - (now - self._times[-1])
-                return RateLimitDecision(
-                    False,
-                    "Rate limit exceeded",
-                    retry_after_seconds=max(0.0, wait),
-                )
-            return RateLimitDecision(True, "Rate limit ok")
         if len(self._times) >= max_per_window:
             wait = window - (now - self._times[0])
             return RateLimitDecision(

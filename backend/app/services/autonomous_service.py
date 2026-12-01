@@ -386,6 +386,14 @@ class AutonomousAnalysisService:
 
         cmd = [
             "git",
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "protocol.file.allow=never",
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            "core.symlinks=false",
             "clone",
             "--depth",
             "1",
@@ -397,16 +405,27 @@ class AutonomousAnalysisService:
             str(repo_dir),
         ]
 
+        git_env = {
+            "PATH": "/usr/bin:/bin:/usr/local/bin",
+            "HOME": "/tmp",
+            "GIT_TERMINAL_PROMPT": "0",
+        }
+        proc = await asyncio.create_subprocess_exec(
+            *cmd,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            env=git_env,
+        )
         try:
-            proc = await asyncio.create_subprocess_exec(
-                *cmd,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-                env={"PATH": "/usr/bin:/bin:/usr/local/bin", "HOME": "/tmp"},
-            )
             stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=300)
         except TimeoutError as exc:
+            proc.kill()
+            await proc.communicate()
             raise TimeoutError(f"Git clone timed out for {url}") from exc
+        except asyncio.CancelledError:
+            proc.kill()
+            await proc.communicate()
+            raise
 
         if proc.returncode != 0:
             raise RuntimeError(f"git clone failed (rc={proc.returncode}): {stderr.decode()[:500]}")
@@ -419,8 +438,18 @@ class AutonomousAnalysisService:
             "HEAD",
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
+            env=git_env,
         )
-        sha_out, _ = await sha_proc.communicate()
+        try:
+            sha_out, _ = await asyncio.wait_for(sha_proc.communicate(), timeout=15)
+        except TimeoutError as exc:
+            sha_proc.kill()
+            await sha_proc.communicate()
+            raise TimeoutError(f"Git rev-parse timed out for {url}") from exc
+        except asyncio.CancelledError:
+            sha_proc.kill()
+            await sha_proc.communicate()
+            raise
         commit_sha = sha_out.decode().strip()[:40] or "unknown"
 
         return workspace_dir, repo_dir, commit_sha

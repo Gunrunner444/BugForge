@@ -110,3 +110,33 @@ async def client(engine) -> AsyncGenerator[AsyncClient, None]:
 
     app.dependency_overrides.clear()
     db_module.async_session_factory = original_factory
+
+
+@pytest_asyncio.fixture(autouse=True)
+async def isolated_http_admission(monkeypatch, engine):
+    """Point transport at the fixture database and start a fresh budget on its first use."""
+    import asyncio
+
+    from sqlalchemy import delete, insert
+
+    from app.models.http_budget import DBHttpRateWindow, DBHttpRequestBudget
+    from app.security_testing import http_client
+    from app.security_testing.shared_rate import reserve_http_request
+
+    initialized = False
+    lock = asyncio.Lock()
+
+    async def reserve(_engine, **kwargs):
+        nonlocal initialized
+        async with lock:
+            if not initialized:
+                async with engine.begin() as conn:
+                    await conn.execute(delete(DBHttpRateWindow))
+                    await conn.execute(delete(DBHttpRequestBudget))
+                    await conn.execute(
+                        insert(DBHttpRateWindow).values(id=1, recent_us=[], blocked_until_us=0)
+                    )
+                initialized = True
+        return await reserve_http_request(engine, **kwargs)
+
+    monkeypatch.setattr(http_client, "reserve_http_request", reserve)

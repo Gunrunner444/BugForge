@@ -141,7 +141,7 @@ def is_trusted_observation(item: Evidence) -> bool:
         return False
     actual = str(item.metadata.get("observation_signature") or "")
     expected = item.observation_signature
-    if not actual or not expected or len(actual) != len(expected):
+    if not actual.isascii() or not expected.isascii() or len(actual) != len(expected):
         return False
     if not hmac.compare_digest(actual, expected):
         return False
@@ -208,7 +208,7 @@ class ServerObservation(Evidence):
             self.server_observation_id,
         )
         actual = self.observation_signature or str(metadata.get("observation_signature") or "")
-        if len(actual) != len(expected) or not hmac.compare_digest(actual, expected):
+        if not actual.isascii() or not hmac.compare_digest(actual, expected):
             raise ValueError("observation signature was not issued by BugForge")
         metadata["observation_signature"] = expected
         metadata["server_observation_id"] = self.server_observation_id

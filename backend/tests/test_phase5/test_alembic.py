@@ -21,7 +21,7 @@ from app.models.base import Base
 
 def _alembic_config(url: str) -> Config:
     cfg = Config("alembic.ini")
-    cfg.set_main_option("sqlalchemy.url", url)
+    cfg.attributes["database_url"] = url
     return cfg
 
 
@@ -96,7 +96,7 @@ def test_alembic_revision_chain_includes_024() -> None:
     cfg = Config("alembic.ini")
     script = ScriptDirectory.from_config(cfg)
     heads = script.get_heads()
-    assert heads == ["028"]
+    assert heads == ["029"]
     revision = script.get_revision("024")
     assert revision is not None
     assert revision.down_revision == "023"
@@ -136,9 +136,9 @@ async def test_sqlite_create_all_includes_phase6_tables(tmp_path: Path) -> None:
 
 
 def test_alembic_upgrade_downgrade_upgrade_postgres() -> None:
-    url = os.environ.get("BUGFORGE_ALEMBIC_TEST_URL") or os.environ.get("DATABASE_URL", "")
+    url = os.environ.get("BUGFORGE_ALEMBIC_TEST_URL", "")
     if not url.startswith("postgresql"):
-        pytest.skip("PostgreSQL is required for the full Alembic upgrade/downgrade chain")
+        pytest.skip("Set BUGFORGE_ALEMBIC_TEST_URL to a disposable PostgreSQL database")
     from alembic import command
 
     cfg = _alembic_config(url)
@@ -147,3 +147,17 @@ def test_alembic_upgrade_downgrade_upgrade_postgres() -> None:
     command.upgrade(cfg, "head")
     if hasattr(command, "check"):
         command.check(cfg)
+
+
+def test_migration_test_requires_a_disposable_database(monkeypatch) -> None:
+    monkeypatch.delenv("BUGFORGE_ALEMBIC_TEST_URL", raising=False)
+    monkeypatch.setenv("DATABASE_URL", "postgresql+asyncpg://application.invalid/app")
+    with pytest.raises(pytest.skip.Exception, match="disposable PostgreSQL database"):
+        test_alembic_upgrade_downgrade_upgrade_postgres()
+
+
+def test_legacy_report_intent_snapshot_preserves_unknown_update_time() -> None:
+    from app.adapters.hackerone.intents import ReportIntentRecord
+
+    record = ReportIntentRecord("fixture", "project", None, "draft", "program", updated_at=None)
+    assert record.snapshot()["updated_at"] is None

@@ -10,6 +10,7 @@ token. Neither status verifies a finding.
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import subprocess
@@ -125,6 +126,15 @@ def tool_availability() -> dict[str, str]:
     }
 
 
+def _minimal_env(home: str | None = None) -> dict[str, str]:
+    env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "NO_COLOR": "1"}
+    if home is not None:
+        env["HOME"] = home
+        env["FOUNDRY_OFFLINE"] = "true"
+        env["FOUNDRY_FFI"] = "false"
+    return env
+
+
 def tool_version(name: str) -> str:
     binary = shutil.which(name)
     if not binary:
@@ -136,6 +146,7 @@ def tool_version(name: str) -> str:
             capture_output=True,
             text=True,
             timeout=10,
+            env=_minimal_env(),
         )
     except (OSError, subprocess.TimeoutExpired):
         return ""
@@ -675,6 +686,7 @@ def _solc_runner(harness: str, command: tuple[str, ...] = ()) -> tuple[int, str,
             capture_output=True,
             text=True,
             timeout=SMT_TIMEOUT_SECONDS,
+            env=_minimal_env(directory),
         )
     return completed.returncode, completed.stdout or "", completed.stderr or ""
 
@@ -691,7 +703,16 @@ def _forge_runner(harness: str, project_root: str = "") -> tuple[int, str, str]:
     with tempfile.TemporaryDirectory(prefix="bugforge-forge-") as directory:
         root = Path(directory)
         (root / "foundry.toml").write_text(
-            '[profile.default]\nsrc = "src"\ntest = "test"\nlibs = []\n',
+            "[profile.default]\n"
+            'src = "src"\n'
+            'test = "test"\n'
+            "libs = []\n"
+            "ffi = false\n"
+            "fs_permissions = []\n"
+            "auto_detect_solc = false\n"
+            "offline = true\n"
+            "no_storage_caching = true\n"
+            "rpc_endpoints = {}\n",
             encoding="utf-8",
         )
         (root / "src").mkdir()
@@ -699,12 +720,21 @@ def _forge_runner(harness: str, project_root: str = "") -> tuple[int, str, str]:
         test_dir.mkdir()
         (test_dir / "BugforgeReplay.t.sol").write_text(harness, encoding="utf-8")
         completed = subprocess.run(
-            [binary, "test", "--match-contract", "BugforgeReplay", "--root", str(root)],
+            [
+                binary,
+                "test",
+                "--offline",
+                "--match-contract",
+                "BugforgeReplay",
+                "--root",
+                str(root),
+            ],
             check=False,
             capture_output=True,
             text=True,
             timeout=FORGE_TIMEOUT_SECONDS,
             cwd=root,
+            env=_minimal_env(directory),
         )
     note = _project_note(project_root)
     stderr = (completed.stderr or "").strip()

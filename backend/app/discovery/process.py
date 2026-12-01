@@ -18,13 +18,31 @@ _STRIP = frozenset(
     {
         "SECRET_KEY",
         "DATABASE_URL",
+        "BOUNTY_CAMPAIGN_DATABASE_URL",
         "POSTGRES_PASSWORD",
         "REDIS_URL",
         "OPENAI_API_KEY",
         "ANTHROPIC_API_KEY",
+        "AI_API_KEY",
         "GITHUB_TOKEN",
+        "GITHUB_APP_PRIVATE_KEY",
+        "HACKERONE_API_TOKEN",
+        "HACKERONE_API_USERNAME",
         "BUGFORGE_OPERATOR_TOKEN",
+        "SSH_AUTH_SOCK",
     }
+)
+
+_SENSITIVE_MARKERS = (
+    "SECRET",
+    "TOKEN",
+    "PASSWORD",
+    "PASSWD",
+    "API_KEY",
+    "PRIVATE_KEY",
+    "CREDENTIAL",
+    "DATABASE_URL",
+    "AUTH_SOCK",
 )
 
 
@@ -146,7 +164,10 @@ def run_command(
 
 
 def _env() -> dict[str, str]:
-    env = os.environ.copy()
-    for key in _STRIP:
-        env.pop(key, None)
+    env: dict[str, str] = {}
+    for key, value in os.environ.items():
+        upper = key.upper()
+        if upper in _STRIP or any(marker in upper for marker in _SENSITIVE_MARKERS):
+            continue
+        env[key] = value
     return env

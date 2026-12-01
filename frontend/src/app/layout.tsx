@@ -3,8 +3,8 @@ import "./globals.css";
 import Navigation from "@/components/Navigation";
 
 export const metadata: Metadata = {
-  title: "BugForge — AI-Powered Debugging Platform",
-  description: "Analyze repositories, detect bugs, and generate verified fixes.",
+  title: "BugForge — Analysis Workbench",
+  description: "Review project analyses, evidence and local system readiness.",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

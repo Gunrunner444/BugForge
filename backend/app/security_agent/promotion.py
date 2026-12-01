@@ -8,12 +8,10 @@ from typing import Any
 from app.domain.evidence import Evidence, EvidenceBundle, EvidenceKind
 from app.domain.findings import SecurityFinding
 from app.domain.lifecycle_policy import (
-    _RESEARCH_OBSERVATION_KINDS,
     can_corroborate,
     positive_reproduction,
 )
 from app.domain.target_identity import semantic_target_identity
-from app.domain.trusted_evidence import issue_for_finding
 from app.security_agent.correlation import finding_fingerprint
 from app.security_agent.schemas import ResearchHypothesis
 from app.security_agent.states import HypothesisStatus, ReproductionOutcome
@@ -43,11 +41,10 @@ def promote_hypothesis(session: Any, hypothesis: ResearchHypothesis) -> Security
     if project_id and finding.project_id != project_id:
         finding = replace(finding, project_id=project_id)
     if evidence:
-        stamped = _stamp_research_evidence(finding, evidence)
         merged = (
-            finding.evidence.extend(stamped)
+            finding.evidence.extend(evidence)
             if finding.evidence
-            else EvidenceBundle.from_items(stamped)
+            else EvidenceBundle.from_items(evidence)
         )
         finding = replace(finding, evidence=merged)
     if (
@@ -142,19 +139,6 @@ def _replace_finding(session: Any, finding: SecurityFinding) -> None:
     session.findings = [item if item.id != finding.id else finding for item in session.findings]
 
 
-def _stamp_research_evidence(finding: SecurityFinding, items: list[Evidence]) -> list[Evidence]:
-    """Runtime research records become server observations. Static records stay static."""
-    stamped: list[Evidence] = []
-    for item in items:
-        if item.kind not in _RESEARCH_OBSERVATION_KINDS:
-            stamped.append(item)
-            continue
-        stamped.append(
-            issue_for_finding(finding, item, f"research-{item.kind.value}-{item.summary}")
-        )
-    return stamped
-
-
 def _evidence_from_graph(session: Any, hypothesis: ResearchHypothesis) -> list[Evidence]:
     items: list[Evidence] = []
     for evidence_id in hypothesis.supporting_evidence_ids:
@@ -163,30 +147,17 @@ def _evidence_from_graph(session: Any, hypothesis: ResearchHypothesis) -> list[E
             continue
         if str(getattr(node, "provenance", "") or "") in {"replay", "ai_hypothesis"}:
             continue
-        kind = _kind_from_node(node.kind)
+        # Graph links are navigational. The node summary lacks a signed execution and finding binding.
         items.append(
             Evidence(
-                kind=kind,
+                kind=EvidenceKind.LOG,
                 source=node.source or "research-agent",
                 summary=node.summary or "research observation",
+                metadata={
+                    "graph_node_id": node.id,
+                    "graph_kind": node.kind,
+                    "graph_provenance": node.provenance,
+                },
             )
         )
     return items
-
-
-def _kind_from_node(kind: str) -> EvidenceKind:
-    mapping = {
-        "source": EvidenceKind.SOURCE_CODE,
-        "request": EvidenceKind.HTTP_REQUEST,
-        "response": EvidenceKind.HTTP_RESPONSE,
-        "scanner_result": EvidenceKind.SCANNER,
-        "browser_observation": EvidenceKind.BROWSER,
-        "reproduction": EvidenceKind.REPRODUCTION,
-        "observation": EvidenceKind.LOG,
-    }
-    if kind in mapping:
-        return mapping[kind]
-    try:
-        return EvidenceKind(kind)
-    except ValueError:
-        return EvidenceKind.LOG

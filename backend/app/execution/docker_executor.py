@@ -22,11 +22,14 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import shlex
 import subprocess
 import time
 from pathlib import Path
+from uuid import uuid4
 
+from app.execution.artifacts import collect_output_artifacts as collect_output_artifacts
 from app.execution.base import (
     OUTPUT_CONTAINER_PATH,
     ExecutionConfig,
@@ -56,40 +59,43 @@ def local_image_present(image: str) -> bool:
     return completed.returncode == 0 and bool(completed.stdout.strip())
 
 
-_MAX_ARTIFACT_NAME = 128
-_MAX_ARTIFACT_BYTES = 65_536
+_MAX_STREAM_BYTES = 2 * 1024 * 1024
 
 
-def collect_output_artifacts(output_dir: str) -> dict[str, str]:
-    """Read regular files that stay inside the output directory.
+async def _capture(stream: asyncio.StreamReader) -> tuple[bytes, bool]:
+    data = bytearray()
+    truncated = False
+    while chunk := await stream.read(65_536):
+        space = _MAX_STREAM_BYTES - len(data)
+        truncated |= len(chunk) > space
+        data.extend(chunk[:space])
+    return bytes(data), truncated
 
-    Symlinks are not followed. A path that resolves outside the output root
-    is ignored. This is the host-side boundary for container-writable mounts.
-    """
-    root = Path(output_dir).resolve()
-    if not root.is_dir():
-        return {}
-    artifacts: dict[str, str] = {}
-    for path in root.rglob("*"):
-        if path.is_symlink() or not path.is_file():
-            continue
-        if len(path.name) > _MAX_ARTIFACT_NAME:
-            continue
+
+async def _kill_cli(proc: asyncio.subprocess.Process) -> None:
+    if proc.returncode is None:
         try:
-            resolved = path.resolve()
-            relative = resolved.relative_to(root)
-        except (OSError, ValueError):
-            continue
-        if len(relative.as_posix()) > _MAX_ARTIFACT_NAME:
-            continue
-        try:
-            data = resolved.read_bytes()
-        except OSError:
-            continue
-        if len(data) > _MAX_ARTIFACT_BYTES:
-            data = data[:_MAX_ARTIFACT_BYTES]
-        artifacts[relative.as_posix()] = data.decode("utf-8", errors="replace")
-    return artifacts
+            proc.kill()
+        except ProcessLookupError:
+            pass
+    await proc.communicate()
+
+
+async def _remove_container(name: str) -> bool:
+    cleanup = await asyncio.create_subprocess_exec(
+        "docker",
+        "rm",
+        "--force",
+        name,
+        stdout=asyncio.subprocess.DEVNULL,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    try:
+        _, error = await asyncio.wait_for(cleanup.communicate(), timeout=5)
+    except TimeoutError:
+        await _kill_cli(cleanup)
+        return False
+    return cleanup.returncode == 0 or b"No such container" in error
 
 
 class DockerTestExecutor(TestExecutor):
@@ -114,53 +120,54 @@ class DockerTestExecutor(TestExecutor):
                 stdout=asyncio.subprocess.DEVNULL,
                 stderr=asyncio.subprocess.DEVNULL,
             )
-            await proc.wait()
+            try:
+                await asyncio.wait_for(proc.wait(), timeout=5)
+            except (TimeoutError, asyncio.CancelledError):
+                await _kill_cli(proc)
+                raise
             return proc.returncode == 0
-        except (OSError, FileNotFoundError):
+        except (OSError, TimeoutError):
             return False
 
     async def execute(self, config: ExecutionConfig) -> ExecutionResult:
-        docker_args = self._build_docker_args(config)
+        name = f"bugforge-{uuid4().hex}"
         start = time.monotonic()
         try:
+            docker_args = self._build_docker_args(config, name)
             proc = await asyncio.create_subprocess_exec(
                 *docker_args,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
             )
+            assert proc.stdout is not None and proc.stderr is not None
             try:
-                stdout_bytes, stderr_bytes = await asyncio.wait_for(
-                    proc.communicate(), timeout=float(config.timeout_seconds) + 15
-                )
-            except TimeoutError:
-                proc.kill()
-                await proc.communicate()
-                return ExecutionResult(
-                    exit_code=-1,
-                    stdout="",
-                    stderr="Execution timed out",
-                    duration_seconds=time.monotonic() - start,
-                    timed_out=True,
-                )
-        except Exception as exc:
-            logger.exception("Docker execution failed: %s", exc)
+                async with asyncio.timeout(config.timeout_seconds):
+                    (stdout, stdout_full), (stderr, stderr_full) = await asyncio.gather(
+                        _capture(proc.stdout), _capture(proc.stderr)
+                    )
+                    await proc.wait()
+            except (TimeoutError, asyncio.CancelledError):
+                await _kill_cli(proc)
+                if not await _remove_container(name):
+                    logger.error("Docker cleanup could not confirm removal of %s", name)
+                raise
+            if stdout_full or stderr_full:
+                raise ValueError("Sandbox process exceeded the captured output limit")
+            artifacts = collect_output_artifacts(config.output_dir) if config.output_dir else {}
+        except TimeoutError:
             return ExecutionResult(
-                exit_code=-1,
-                stdout="",
-                stderr=str(exc),
-                duration_seconds=time.monotonic() - start,
-                error_message=str(exc),
+                -1, "", "Execution timed out", time.monotonic() - start, timed_out=True
+            )
+        except (OSError, ValueError) as exc:
+            return ExecutionResult(
+                -1, "", str(exc), time.monotonic() - start, error_message=str(exc)
             )
 
-        duration = time.monotonic() - start
-
-        artifacts = collect_output_artifacts(config.output_dir) if config.output_dir else {}
-
         return ExecutionResult(
-            exit_code=proc.returncode or 0,
-            stdout=stdout_bytes.decode("utf-8", errors="replace"),
-            stderr=stderr_bytes.decode("utf-8", errors="replace"),
-            duration_seconds=duration,
+            exit_code=proc.returncode if proc.returncode is not None else -1,
+            stdout=stdout.decode("utf-8", errors="replace"),
+            stderr=stderr.decode("utf-8", errors="replace"),
+            duration_seconds=time.monotonic() - start,
             artifact_contents=artifacts,
         )
 
@@ -168,11 +175,70 @@ class DockerTestExecutor(TestExecutor):
     # Internal helpers
     # ------------------------------------------------------------------
 
-    def _build_docker_args(self, config: ExecutionConfig) -> list[str]:
+    def _build_docker_args(self, config: ExecutionConfig, name: str) -> list[str]:
+        image = self._image.strip()
+        if not image or any(ch in image for ch in ("\x00", "\n", "\r", " ", "\t")):
+            raise ValueError(
+                "Sandbox image name must be non-empty without whitespace or control chars"
+            )
+        if not config.command or any("\x00" in part for part in config.command):
+            raise ValueError("Sandbox command must be a non-empty argument list without NUL bytes")
+        if (
+            isinstance(config.timeout_seconds, bool)
+            or isinstance(config.memory_limit_mb, bool)
+            or isinstance(config.cpu_limit, bool)
+            or not math.isfinite(config.timeout_seconds)
+            or config.timeout_seconds <= 0
+            or config.memory_limit_mb <= 0
+            or not 0 < config.cpu_limit < float("inf")
+        ):
+            raise ValueError("Sandbox timeout, memory and CPU limits must be positive")
+        mount_paths = [config.working_directory, *config.read_only_volumes]
+        if config.output_dir:
+            mount_paths.append(config.output_dir)
+        for raw in mount_paths:
+            path = Path(raw)
+            if (
+                not path.is_absolute()
+                or ":" in raw
+                or any(ch in raw for ch in ("\x00", "\n", "\r"))
+                or path.is_symlink()
+                or not path.is_dir()
+            ):
+                raise ValueError(
+                    "Sandbox mounts require existing absolute directories without symlinks or colons"
+                )
+        for container_path in config.read_only_volumes.values():
+            target = Path(container_path)
+            if (
+                not container_path
+                or not target.is_absolute()
+                or ":" in container_path
+                or ".." in target.parts
+                or any(ch in container_path for ch in ("\x00", "\n", "\r"))
+            ):
+                raise ValueError(
+                    "Sandbox container mount targets must be clean absolute paths without colons"
+                )
+        for key, value in config.environment.items():
+            if (
+                not key
+                or "=" in key
+                or any(ch in key for ch in ("\x00", "\n", "\r"))
+                or "\x00" in value
+            ):
+                raise ValueError("Sandbox environment variable names and values must be valid")
         args = [
             "docker",
             "run",
             "--rm",
+            "--name",
+            name,
+            "--pull=never",
+            "--pids-limit",
+            "128",
+            "--log-driver",
+            "none",
             "--network",
             "none" if not config.allow_network else "bridge",
             "--memory",
@@ -180,7 +246,7 @@ class DockerTestExecutor(TestExecutor):
             "--cpus",
             str(config.cpu_limit),
             "--stop-timeout",
-            str(config.timeout_seconds),
+            str(int(math.ceil(config.timeout_seconds))),
             "--read-only",
             "--tmpfs",
             "/tmp:rw,size=128m",
@@ -207,6 +273,6 @@ class DockerTestExecutor(TestExecutor):
         for key, value in config.environment.items():
             args += ["-e", f"{key}={value}"]
 
-        args.append(self._image)
+        args.extend(["--", image])
         args += ["sh", "-c", shlex.join(config.command)]
         return args

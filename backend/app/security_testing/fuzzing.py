@@ -13,7 +13,7 @@ from app.domain.evidence import Evidence, EvidenceKind
 from app.domain.http import HttpExchange
 from app.security_testing.approvals import ApprovalKind
 from app.security_testing.engine import SecurityTestEngine
-from app.security_testing.errors import ApprovalRequiredError, AuthorizationDeniedError
+from app.security_testing.errors import AuthorizationDeniedError
 from app.security_testing.failures import ToolExecutionResult, ToolExecutionState
 from app.security_testing.rate_limit import RateLimiter
 from app.security_testing.safety import SafetyLimits
@@ -101,13 +101,7 @@ class FuzzingEngine:
         kinds: Sequence[MutationKind] = (MutationKind.QUERY,),
         operator: str | None = None,
     ) -> list[Evidence] | ToolExecutionResult:
-        if not self.engine.session.fuzzing_enabled and not self.engine.approvals.is_granted(
-            ApprovalKind.ENABLE_FUZZING
-        ):
-            if operator:
-                self.engine.grant(ApprovalKind.ENABLE_FUZZING, operator=operator)
-            else:
-                raise ApprovalRequiredError(ApprovalKind.ENABLE_FUZZING.value)
+        self.engine.approvals.require(ApprovalKind.ENABLE_FUZZING)
         decision = self.engine.authorize(seed.url, method=seed.method, tool="fuzzer", active=True)
         if not decision.allowed:
             raise AuthorizationDeniedError(decision.reason, target=seed.url, tool="fuzzer")

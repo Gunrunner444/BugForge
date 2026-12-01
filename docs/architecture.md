@@ -23,7 +23,7 @@ one synthetic file, keeps display paths relative, and clears the compiler
 model at the end of the scan. Host `solc` stays off unless
 `solidity_host_compiler` is set. Compiler facts stay beside the parser and do
 not verify a finding. A missing compiler invents nothing. Live HackerOne defaults: dry-run, no active testing, no fuzzing,
-scanners disabled. Rate limiting is per-process.
+scanners disabled. Outbound `GatedHttpClient` requests enforce shared database sliding-window and per-session admission (`http_rate_window` and `http_request_budgets`, migration 029) across workers with local `RateLimiter` preflight; in-flight concurrency tracking (`SafetyController`) remains per-process and separate API integrations (AI providers, GitHub, HackerOne, external scanner CLIs) use their own controls.
 
 ## Layering
 
@@ -61,7 +61,7 @@ Registries:
 | Registry | Purpose |
 |---|---|
 | `languages` | Detection, parsing, static analysis |
-| `ai_providers` | Mock, OpenAI, Anthropic, local |
+| `ai_providers` | Mock, OpenAI, Anthropic, local (`ollama`, `openai_compatible`, `mlx`) |
 | `security_tools` | ZAP and Nuclei adapters (binaries optional; CI uses process fakes) |
 | `browsers` | Playwright adapter (unavailable without Playwright; not a stub navigation) |
 | `proxies` | Burp/HAR recorded-traffic ingestion |

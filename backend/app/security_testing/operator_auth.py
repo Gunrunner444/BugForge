@@ -71,7 +71,9 @@ class OperatorAuthenticator:
                     f"{OPERATOR_TOKEN_ENV} and {OPERATOR_IDENTITY_ENV}."
                 ),
             )
-        if not presented or not hmac.compare_digest(presented, self._token):
+        if not presented or not hmac.compare_digest(
+            presented.encode("utf-8"), self._token.encode("utf-8")
+        ):
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Invalid or missing local operator token",

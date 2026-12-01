@@ -6,6 +6,7 @@ depends on ZAP, Nuclei, or Playwright being installed.
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 from collections.abc import Mapping, Sequence
@@ -13,6 +14,27 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from app.security_testing.failures import ToolExecutionState
+
+_SENSITIVE_ENV_MARKERS = (
+    "SECRET",
+    "TOKEN",
+    "PASSWORD",
+    "PASSWD",
+    "API_KEY",
+    "PRIVATE_KEY",
+    "CREDENTIAL",
+    "DATABASE_URL",
+    "REDIS_URL",
+    "AUTH_SOCK",
+)
+
+
+def _sanitized_host_env() -> dict[str, str]:
+    return {
+        key: value
+        for key, value in os.environ.items()
+        if not any(marker in key.upper() for marker in _SENSITIVE_ENV_MARKERS)
+    }
 
 
 @dataclass(frozen=True)
@@ -87,7 +109,7 @@ class SubprocessRunner(ProcessRunner):
                 text=True,
                 timeout=timeout,
                 cwd=str(cwd) if cwd is not None else None,
-                env=dict(env) if env is not None else None,
+                env=dict(env) if env is not None else _sanitized_host_env(),
                 input=input_text,
                 check=False,
             )

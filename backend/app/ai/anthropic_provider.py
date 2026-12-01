@@ -26,6 +26,7 @@ from app.ai.provider import (
     StructuredTextResponse,
     TestGenerationResponse,
 )
+from app.security_testing.secrets import redact_text
 
 logger = logging.getLogger(__name__)
 
@@ -100,7 +101,7 @@ class AnthropicProvider(LLMProvider):
                 model=self._model,
                 usage=AIUsage(),
                 duration_seconds=time.monotonic() - start,
-                error=str(exc),
+                error=redact_text(str(exc)),
             )
         return TestGenerationResponse(
             candidates_json=raw_json,
@@ -124,7 +125,7 @@ class AnthropicProvider(LLMProvider):
                 model=self._model,
                 usage=AIUsage(),
                 duration_seconds=time.monotonic() - start,
-                error=str(exc),
+                error=redact_text(str(exc)),
             )
         return StructuredTextResponse(
             content=content,
@@ -157,9 +158,22 @@ class AnthropicProvider(LLMProvider):
                         model=self._model,
                         usage=AIUsage(),
                         duration_seconds=time.monotonic() - start,
-                        error=f"Network error after {self._max_retries + 1} attempts: {exc}",
+                        error=redact_text(
+                            f"Network error after {self._max_retries + 1} attempts: {exc}"
+                        ),
                     )
-                logger.warning("Anthropic attempt %d failed: %s", attempt + 1, exc)
+                logger.warning(
+                    "Anthropic attempt %d failed: %s", attempt + 1, redact_text(str(exc))
+                )
+            except (httpx.HTTPStatusError, KeyError, IndexError, ValueError, TypeError) as exc:
+                return ProviderResponse(
+                    hypotheses=[],
+                    provider=self.provider_name,
+                    model=self._model,
+                    usage=AIUsage(),
+                    duration_seconds=time.monotonic() - start,
+                    error=redact_text(f"Provider error: {exc}"),
+                )
 
         hypotheses, parse_error = _parse_hypotheses(raw_json, request.max_hypotheses)
         return ProviderResponse(
@@ -186,7 +200,7 @@ class AnthropicProvider(LLMProvider):
             "content-type": "application/json",
         }
 
-        async with httpx.AsyncClient(timeout=self._timeout) as client:
+        async with httpx.AsyncClient(timeout=self._timeout, follow_redirects=False) as client:
             response = await client.post(_ANTHROPIC_API_URL, json=payload, headers=headers)
 
         if response.status_code == 429:

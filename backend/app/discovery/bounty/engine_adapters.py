@@ -21,6 +21,7 @@ verifies a finding: agreement is a corroborated candidate at most.
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import tempfile
@@ -460,7 +461,12 @@ def _engine_version(binary: str) -> str:
         return ""
     try:
         proc = subprocess.run(
-            [path, "--version"], capture_output=True, text=True, timeout=20, check=False
+            [path, "--version"],
+            capture_output=True,
+            text=True,
+            timeout=20,
+            check=False,
+            env={"PATH": os.environ.get("PATH", "/usr/bin:/bin")},
         )
     except (OSError, subprocess.SubprocessError):
         return ""
@@ -514,6 +520,15 @@ class PropertyEngine:
                 **common,
             )
         common["harness_hash"] = sha256_text(source)
+        if not execution_enabled():
+            return EngineRun(
+                self.name,
+                "not_run",
+                Outcome.UNAVAILABLE,
+                PropertyVerdict.NOT_EVALUATED.value,
+                "local stateful execution is disabled",
+                **common,
+            )
         cheats = untrusted_cheatcode_use(sources)
         if cheats:
             return EngineRun(

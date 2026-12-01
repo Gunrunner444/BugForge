@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 
 class TestRepairAPI:
     async def test_start_repair_returns_202(self, client, tmp_path: Path) -> None:
@@ -485,17 +487,17 @@ class TestExecutorProductionGuard:
         except RuntimeError as exc:
             assert "Docker is required" in str(exc)
 
-    def test_development_falls_back_gracefully(self, monkeypatch) -> None:
+    def test_development_requires_sandbox(self, monkeypatch) -> None:
         import shutil
 
         from app.core.config import settings
-        from app.execution import ExecutorFactory, LocalTestExecutor
+        from app.execution import ExecutorFactory
 
         monkeypatch.setattr(shutil, "which", lambda _: None)
         monkeypatch.setattr(settings, "environment", "development")
 
-        executor = ExecutorFactory.create(prefer_docker=True)
-        assert isinstance(executor, LocalTestExecutor)
+        with pytest.raises(RuntimeError, match="Docker is required"):
+            ExecutorFactory.create(prefer_docker=True)
 
 
 def _make_repo(tmp_path: Path) -> Path:

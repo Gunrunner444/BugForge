@@ -2,7 +2,8 @@ import Link from "next/link";
 
 const NAV_LINKS = [
   { href: "/projects", label: "Projects" },
-    { href: "/research", label: "Research" },
+  { href: "/readiness", label: "Readiness" },
+  { href: "/research", label: "Research" },
   { href: "/discovery", label: "Discovery" },
   { href: "/repositories", label: "Repositories" },
   { href: "/autonomous", label: "Analysis Runs" },
@@ -16,7 +17,6 @@ export default function Navigation() {
         <div className="flex items-center h-14 gap-8">
           <Link href="/" className="font-bold text-xl text-slate-900 shrink-0">
             Bug<span className="text-indigo-600">Forge</span>
-            <span className="ml-1 text-xs font-normal text-slate-400">v1.1</span>
           </Link>
           <div className="flex gap-6 text-sm overflow-x-auto">
             {NAV_LINKS.map(({ href, label }) => (

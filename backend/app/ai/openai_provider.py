@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import time
 from typing import Any
 
@@ -30,6 +31,7 @@ from app.ai.provider import (
     StructuredTextResponse,
     TestGenerationResponse,
 )
+from app.security_testing.secrets import redact_text
 
 logger = logging.getLogger(__name__)
 
@@ -106,7 +108,7 @@ class OpenAIProvider(LLMProvider):
                 model=self._model,
                 usage=AIUsage(),
                 duration_seconds=time.monotonic() - start,
-                error=str(exc),
+                error=redact_text(str(exc)),
             )
         return TestGenerationResponse(
             candidates_json=raw_json,
@@ -129,7 +131,7 @@ class OpenAIProvider(LLMProvider):
                 model=self._model,
                 usage=AIUsage(),
                 duration_seconds=time.monotonic() - start,
-                error=str(exc),
+                error=redact_text(str(exc)),
             )
         return StructuredTextResponse(
             content=raw,
@@ -163,10 +165,21 @@ class OpenAIProvider(LLMProvider):
                         model=self._model,
                         usage=AIUsage(),
                         duration_seconds=time.monotonic() - start,
-                        error=f"Network error after {self._max_retries + 1} attempts: {exc}",
+                        error=redact_text(
+                            f"Network error after {self._max_retries + 1} attempts: {exc}"
+                        ),
                     )
-                logger.warning("OpenAI attempt %d failed: %s", attempt + 1, exc)
+                logger.warning("OpenAI attempt %d failed: %s", attempt + 1, redact_text(str(exc)))
                 usage = AIUsage()
+            except (httpx.HTTPStatusError, KeyError, IndexError, ValueError, TypeError) as exc:
+                return ProviderResponse(
+                    hypotheses=[],
+                    provider=self.provider_name,
+                    model=self._model,
+                    usage=AIUsage(),
+                    duration_seconds=time.monotonic() - start,
+                    error=redact_text(f"Provider error: {exc}"),
+                )
         else:
             usage = AIUsage()
 
@@ -199,7 +212,7 @@ class OpenAIProvider(LLMProvider):
             "Content-Type": "application/json",
         }
 
-        async with httpx.AsyncClient(timeout=self._timeout) as client:
+        async with httpx.AsyncClient(timeout=self._timeout, follow_redirects=False) as client:
             response = await client.post(self._base_url, json=payload, headers=headers)
 
         if response.status_code == 429:
@@ -229,16 +242,23 @@ def _parse_hypotheses(raw_json: str, max_count: int) -> tuple[list[HypothesisRes
     except json.JSONDecodeError as exc:
         return [], f"Invalid JSON from AI provider: {exc}"
 
-    raw_list = data.get("hypotheses", [])
+    if not isinstance(data, dict):
+        return [], "AI response must be a JSON object"
+    raw_list = data.get("hypotheses")
     if not isinstance(raw_list, list):
         return [], "AI response missing 'hypotheses' array"
 
     hypotheses: list[HypothesisResult] = []
     for item in raw_list[:max_count]:
         if not isinstance(item, dict):
-            continue
+            return [], "Invalid hypothesis entry"
+        root_cause = item.get("root_cause")
+        if not isinstance(root_cause, str) or not root_cause.strip():
+            return [], "Hypothesis requires non-empty root_cause"
         try:
             confidence = float(item.get("confidence", 0.0))
+            if not math.isfinite(confidence):
+                return [], "Hypothesis confidence must be finite"
             confidence = max(0.0, min(1.0, confidence))
             label = item.get("confidence_label", "possible")
             if label not in _VALID_CONFIDENCE_LABELS:
@@ -246,7 +266,7 @@ def _parse_hypotheses(raw_json: str, max_count: int) -> tuple[list[HypothesisRes
 
             hypotheses.append(
                 HypothesisResult(
-                    root_cause=str(item.get("root_cause", "")),
+                    root_cause=root_cause,
                     confidence=confidence,
                     confidence_label=label,
                     affected_files=_str_list(item.get("affected_files", [])),
@@ -258,8 +278,8 @@ def _parse_hypotheses(raw_json: str, max_count: int) -> tuple[list[HypothesisRes
                     explanation=str(item.get("explanation", "")),
                 )
             )
-        except (TypeError, ValueError) as exc:
-            logger.warning("Skipping malformed hypothesis: %s", exc)
+        except (TypeError, ValueError, OverflowError):
+            return [], "Invalid hypothesis fields"
 
     return hypotheses, None
 

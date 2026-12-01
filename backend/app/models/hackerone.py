@@ -14,6 +14,7 @@ from sqlalchemy import (
     Boolean,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
@@ -26,9 +27,10 @@ from app.models.base import Base
 
 class DBHackerOneProgram(Base):
     __tablename__ = "hackerone_programs"
+    __table_args__ = (Index("ix_hackerone_programs_handle", "handle"),)
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
-    handle: Mapped[str] = mapped_column(String(255), nullable=False, unique=True, index=True)
+    handle: Mapped[str] = mapped_column(String(255), nullable=False, unique=True)
     program_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     name: Mapped[str] = mapped_column(String(512), nullable=False, default="")
     program_url: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -317,8 +319,8 @@ class DBHackerOneReportIntent(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(UTC), nullable=False
     )
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(UTC), nullable=False
+    updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(UTC), nullable=True
     )
 
     attachments: Mapped[list[DBHackerOneAttachment]] = relationship(
@@ -355,8 +357,8 @@ class DBHackerOneAttachment(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(UTC), nullable=False
     )
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(UTC), nullable=False
+    updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(UTC), nullable=True
     )
 
     intent: Mapped[DBHackerOneReportIntent] = relationship(

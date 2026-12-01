@@ -151,6 +151,10 @@ async def test_http_redirects_reauthorized(lab_server: LabServer) -> None:
     assert scheme is not None
     with pytest.raises(AuthorizationDeniedError):
         await client.request("GET", lab_server.origin + "/redirect/out", follow_redirects=True)
+    # Respect the shared 5 RPS lab sliding-window ceiling before exercising the next hops.
+    import asyncio
+
+    await asyncio.sleep(1.05)
     loop = await client.request("GET", lab_server.origin + "/redirect/loop", follow_redirects=True)
     assert isinstance(loop, ToolExecutionResult)
     assert loop.state is ToolExecutionState.EXECUTION_ERROR

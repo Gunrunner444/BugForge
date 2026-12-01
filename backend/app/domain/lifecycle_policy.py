@@ -55,6 +55,11 @@ _FAILED_OUTCOMES = frozenset(
         "no_evidence",
         "environment_error",
         "timeout",
+        "timed_out",
+        "unavailable",
+        "infrastructure_error",
+        "cancelled",
+        "incomplete",
     }
 )
 _POSITIVE_OUTCOMES = frozenset(
@@ -105,6 +110,29 @@ def reproduction_for_target(item: Evidence, target_id: str) -> bool:
     return _meta(item, "observed_target") == target_id
 
 
+def _eligible_observation(item: Evidence) -> bool:
+    if not is_trusted_observation(item) or evidence_contradicts(item):
+        return False
+    # Older versions signed graph summaries without binding them at collection time.
+    if _meta(item, "execution_id") == f"research-{item.kind.value}-{item.summary}":
+        return False
+    if (
+        "outcome" in item.metadata
+        and _meta(item, "outcome").strip().lower() not in _POSITIVE_OUTCOMES
+    ):
+        return False
+    for key in ("status", "status_code"):
+        if key in item.metadata:
+            # Numeric HTTP status is an observed response. Textual execution states or
+            # missing/malformed values carry no independently classified observation.
+            value = _meta(item, key).strip()
+            if not (
+                len(value) == 3 and value.isascii() and value.isdigit() and 100 <= int(value) <= 599
+            ):
+                return False
+    return True
+
+
 def independent_verification_items(
     items: Sequence[Evidence],
     *,
@@ -136,7 +164,7 @@ def independent_verification_items(
     }
     found: list[Evidence] = []
     for item in items:
-        if evidence_contradicts(item) or not is_trusted_observation(item):
+        if not _eligible_observation(item):
             continue
         if item.kind not in INDEPENDENT_VERIFICATION_KINDS:
             continue
@@ -190,7 +218,7 @@ def can_corroborate(
                 seen.add(observation_identity(item))
         elif (
             item.kind in _RESEARCH_OBSERVATION_KINDS
-            and is_trusted_observation(item)
+            and _eligible_observation(item)
             and _bound_to_finding(
                 item,
                 target_id=target_id,

@@ -229,8 +229,8 @@ class SecurityTestEngine:
                 )
                 self._log_decision(denied)
                 return denied
-        if tool == "fuzzer" and not (
-            self.session.fuzzing_enabled or self.approvals.is_granted(ApprovalKind.ENABLE_FUZZING)
+        if tool in {"fuzzer", "fuzzer_redirect"} and not self.approvals.is_granted(
+            ApprovalKind.ENABLE_FUZZING
         ):
             if active:
                 denied = AuthorizationDecision(
@@ -334,8 +334,12 @@ class SecurityTestEngine:
             "mode": self.mode.value,
             "program": self.session.scope.program_name,
             "lab_mode": self.session.scope.lab_mode,
-            "active_testing": self.session.active_testing_enabled,
-            "fuzzing_enabled": self.session.fuzzing_enabled,
+            "active_testing": (
+                self.session.active_testing_enabled
+                if self.session.scope.lab_mode
+                else self.approvals.is_granted(ApprovalKind.ENABLE_ACTIVE_TESTING)
+            ),
+            "fuzzing_enabled": self.approvals.is_granted(ApprovalKind.ENABLE_FUZZING),
             "dry_run": self.safety.dry_run,
             "request_limit": self.safety.limits.max_requests,
             "requests_used": self.safety.request_count(),

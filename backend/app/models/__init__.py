@@ -22,6 +22,7 @@ from app.models.hackerone import (
     DBHackerOneSync,
     DBHackerOneWeakness,
 )
+from app.models.http_budget import DBHttpRateWindow, DBHttpRequestBudget
 from app.models.project import Project
 from app.models.repair import PatchCandidate, RepairSession
 from app.models.reproduction import BugReproductionAttempt, BugReproductionSession
@@ -50,6 +51,8 @@ from app.models.verification import PatchVerification
 
 __all__ = [
     "Base",
+    "DBHttpRateWindow",
+    "DBHttpRequestBudget",
     "DBBountyCampaign",
     "DBOrchestrationCampaign",
     "DBOrchestrationDecision",

@@ -1,14 +1,21 @@
 from __future__ import annotations
 
+import asyncio
 import logging
+import shutil
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI, Response
 from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.logging import setup_logging
+from app.database import get_db
 
 logger = logging.getLogger(__name__)
 
@@ -58,3 +65,22 @@ app.include_router(api_router, prefix="/api/v1")
 @app.get("/health", tags=["Health"])
 async def health_check() -> dict[str, str]:
     return {"status": "healthy", "version": settings.version, "environment": settings.environment}
+
+
+class Readiness(BaseModel):
+    status: str
+    database: str
+    tools: dict[str, bool]
+
+
+@app.get("/ready", tags=["Health"], response_model=Readiness, responses={503: {"model": Readiness}})
+async def readiness(response: Response, db: AsyncSession = Depends(get_db)) -> Readiness:
+    """Check database connectivity and report optional executables on this process's PATH."""
+    tools = {name: shutil.which(name) is not None for name in ("docker", "forge", "solc")}
+    try:
+        async with asyncio.timeout(2):
+            await db.execute(text("SELECT 1"))
+    except (OSError, SQLAlchemyError):
+        response.status_code = 503
+        return Readiness(status="unavailable", database="unavailable", tools=tools)
+    return Readiness(status="ready", database="available", tools=tools)

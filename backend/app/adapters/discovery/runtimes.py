@@ -22,6 +22,13 @@ from app.discovery.results import DynamicResult, not_implemented_result
 class _RuntimeEngine(ExternalDiscoveryEngine):
     campaign_label = "test"
 
+    def start_campaign(self, request: AnalysisRequest) -> DynamicResult:
+        if self.build_command(request) is None:
+            return not_implemented_result(
+                self.engine_id, request.language, request.target, "campaign"
+            )
+        return super().start_campaign(request)
+
     def _start_campaign(self, request: AnalysisRequest) -> DynamicResult:
         built = self.build_command(request)
         if built is None:

@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
-from sqlalchemy import DateTime, Float, ForeignKey, Integer, String, Text
+from sqlalchemy import DateTime, Float, ForeignKey, Index, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base
@@ -15,10 +15,11 @@ if TYPE_CHECKING:
 
 class TestGenerationSession(Base):
     __tablename__ = "test_generation_sessions"
+    __table_args__ = (Index("ix_test_gen_sessions_project_id", "project_id"),)
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     project_id: Mapped[UUID] = mapped_column(
-        ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True
+        ForeignKey("projects.id", ondelete="CASCADE"), nullable=False
     )
     analysis_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("analyses.id", ondelete="SET NULL"), nullable=True

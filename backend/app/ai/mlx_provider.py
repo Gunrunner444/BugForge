@@ -34,6 +34,7 @@ from app.ai.provider import (
 )
 from app.ai.structured import StructuredParseError, extract_json_object
 from app.ai.thinking import split_thinking
+from app.security_testing.secrets import redact_text
 
 logger = logging.getLogger(__name__)
 
@@ -359,7 +360,9 @@ class MlxProvider(LLMProvider):
         last_exc: Exception | None = None
         for attempt in range(self._max_retries + 1):
             try:
-                async with httpx.AsyncClient(timeout=self._timeout) as client:
+                async with httpx.AsyncClient(
+                    timeout=self._timeout, follow_redirects=False
+                ) as client:
                     response = await client.post(url, json=payload, headers=headers)
                 return _parse_chat_response(response)
             except (httpx.TimeoutException, httpx.NetworkError) as exc:
@@ -422,8 +425,8 @@ def _http_url_configured(url: str) -> bool:
 
 def _format_error(exc: Exception) -> str:
     if isinstance(exc, httpx.TimeoutException):
-        return f"timeout:{exc}"
+        return redact_text(f"timeout:{exc}")
     if isinstance(exc, httpx.HTTPStatusError):
         status = exc.response.status_code if exc.response is not None else "?"
-        return f"http_{status}:{exc}"
-    return str(exc)
+        return redact_text(f"http_{status}:{exc}")
+    return redact_text(str(exc))
