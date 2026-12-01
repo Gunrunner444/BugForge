@@ -59,10 +59,11 @@ async def test_live_container_confinement(sandbox, tmp_path, monkeypatch):
     source.mkdir()
     out.mkdir()
     (source / "value").write_text("seven")
-    # Ensure non-root container users (e.g. runtime image UID 10001 on Linux CI) can read/write mounts.
-    source.chmod(0o755)
-    (source / "value").chmod(0o644)
-    out.chmod(0o777)
+    # Keep host bind mounts strictly owner-only (0700/0600) when running as a non-root host user.
+    if hasattr(os, "getuid") and os.getuid() != 0:
+        source.chmod(0o700)
+        (source / "value").chmod(0o600)
+        out.chmod(0o700)
     monkeypatch.setenv("BUGFORGE_PRIVATE_TEST_MARKER", "host-fixture")
     script = """\
 import json, os
@@ -75,6 +76,7 @@ observed = {
     'source': (source / 'value').read_text(),
     'source_ro': bool(os.statvfs(source).f_flag & os.ST_RDONLY),
     'root_ro': bool(os.statvfs('/').f_flag & os.ST_RDONLY),
+    'non_root': os.getuid() != 0,
     'private_marker': 'BUGFORGE_PRIVATE_TEST_MARKER' in os.environ,
     'fixture_value': os.environ.get('BUGFORGE_PUBLIC_TEST_MARKER'),
     'default_ipv4_route': any(row.split()[1] == '00000000' for row in rows),
@@ -107,6 +109,7 @@ observed = {
         "source": "seven",
         "source_ro": True,
         "root_ro": True,
+        "non_root": True,
         "private_marker": False,
         "fixture_value": "allowed",
         "default_ipv4_route": False,
@@ -127,8 +130,9 @@ async def test_live_interruption_removes_container(sandbox, tmp_path, monkeypatc
     out = tmp_path / "output"
     source.mkdir()
     out.mkdir()
-    source.chmod(0o755)
-    out.chmod(0o777)
+    if hasattr(os, "getuid") and os.getuid() != 0:
+        source.chmod(0o700)
+        out.chmod(0o700)
     started = out / "started"
     command = (
         "import pathlib,time; pathlib.Path('/bugforge-output/started').touch(); time.sleep(10)"
@@ -559,3 +563,194 @@ def test_executor_factory_and_property_engine_fail_closed(
     res = engine.run(None, None, {"A.sol": "contract A {}"})  # type: ignore[arg-type]
     assert res.outcome.value == "unavailable"
     assert "disabled" in res.reason
+
+
+def test_docker_args_propagate_non_root_host_uid_and_keep_confinement(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    src = tmp_path / "src"
+    out = tmp_path / "out"
+    src.mkdir()
+    out.mkdir()
+    executor = DockerTestExecutor("python:3.12-slim")
+    cfg = ExecutionConfig(["true"], str(src), output_dir=str(out))
+
+    monkeypatch.setattr("app.execution.docker_executor.os.getuid", lambda: 1001)
+    monkeypatch.setattr("app.execution.docker_executor.os.getgid", lambda: 127)
+    args = executor._build_docker_args(cfg, "bugforge-uid-test")
+    assert args[args.index("--user") + 1] == "1001:127"
+    assert args[args.index("--cap-drop") + 1] == "ALL"
+    assert "--read-only" in args
+    assert "no-new-privileges" in args
+    assert args[args.index("--network") + 1] == "none"
+    assert "--privileged" not in args
+
+    monkeypatch.setattr("app.execution.docker_executor.os.getuid", lambda: 0)
+    root_args = executor._build_docker_args(cfg, "bugforge-root-test")
+    assert "--user" not in root_args
+
+
+def test_structured_json_subprocess_preserves_evm_logs_and_redacts_credentials(
+    tmp_path: Path,
+) -> None:
+    import inspect
+
+    from app.discovery.bounty import stateful
+    from app.discovery.process import run_bounded_json_subprocess, run_bounded_subprocess
+
+    # General subprocess helper must not expose a redaction opt-out parameter.
+    assert "redact_stdout" not in inspect.signature(run_bounded_subprocess).parameters
+
+    fake_bearer = "Bearer " + "synthetic-ci-token-98765"
+    fake_pat = "ghp_" + "SyntheticToken123456789012"
+    fake_aws = "AKIA" + "IOSFODNN7EXAMPLE"
+    fake_pwd = "password=" + "synthetic_secret_value"
+    fake_pem = "-----BEGIN " + "PRIVATE KEY-----"
+    fake_priv_hex = "0x" + "ab" * 32
+    evm_data = "0x" + f"{1:064x}{0:064x}{1:064x}"
+
+    payload = {
+        "test/VfcsHarness.t.sol:VfcsHarness": {
+            "test_results": {
+                "test_vfcs_execute()": {
+                    "status": "Success",
+                    "reason": f"diag {fake_bearer} {fake_priv_hex}",
+                    "decoded_logs": [fake_pat, fake_aws, fake_pwd, fake_pem],
+                    "logs": [
+                        {
+                            "address": stateful.HARNESS_ADDRESS,
+                            "topics": [stateful.OBSERVATION_TOPIC],
+                            "data": evm_data,
+                            "extra": fake_bearer,
+                        },
+                        {
+                            "address": fake_bearer,
+                            "topics": [fake_pat],
+                            "data": fake_pwd,
+                        },
+                    ],
+                }
+            }
+        }
+    }
+    script = (
+        "import json, sys; "
+        f"print(json.dumps({payload!r})); "
+        f"sys.stderr.write({fake_bearer!r} + ' ' + {fake_pat!r} + '\\n')"
+    )
+    proc, report = run_bounded_json_subprocess(
+        [sys.executable, "-c", script], cwd=tmp_path, timeout=5.0
+    )
+    assert proc.started and proc.return_code == 0 and report is not None
+
+    # Returned stdout/stderr on BoundedProcessResult are always fully redacted.
+    for secret in (
+        "synthetic-ci-token-98765",
+        fake_pat,
+        fake_aws,
+        "synthetic_secret_value",
+        fake_pem,
+        fake_priv_hex[2:],
+    ):
+        assert secret not in proc.stdout
+        assert secret not in proc.stderr
+
+    # Structured EVM log hex decodes intact while every credential in the JSON is redacted.
+    test_entry = stateful.harness_test(report)
+    assert test_entry is not None
+    assert stateful.decode_events(test_entry) == ((1, 0, 1),)
+    serialized_report = json.dumps(report)
+    for secret in (
+        "synthetic-ci-token-98765",
+        fake_pat,
+        fake_aws,
+        "synthetic_secret_value",
+        fake_pem,
+        fake_priv_hex[2:],
+    ):
+        assert secret not in serialized_report
+
+    # Direct _tail() redaction protects diagnostics even for direct callers of interpret().
+    raw_tail = stateful._tail(f"prefix {fake_bearer} {fake_pat} {fake_pwd}")
+    assert "synthetic-ci-token-98765" not in raw_tail
+    assert fake_pat not in raw_tail
+    assert "synthetic_secret_value" not in raw_tail
+
+    # End-to-end interpret() preserves decoded EVM observations while redacting all diagnostic fields.
+    from app.discovery.bounty.properties import build_property
+    from app.discovery.bounty.stateful import (
+        IdentityContext,
+        Outcome,
+        ToolStatus,
+        _Base,
+        bind_identity,
+        build_harness,
+        interpret,
+    )
+    from app.discovery.bounty.vfcs import stamp_source_identity
+    from tests.test_phase52.phase52_support import (
+        VULNERABLE_INIT,
+        event_log,
+        forge_json,
+        init_sequence,
+        model_of,
+    )
+
+    sources = {"Acct.sol": VULNERABLE_INIT}
+    seq = stamp_source_identity(init_sequence(), sources)
+    model = model_of(sources)
+    spec = build_property(seq, model)
+    identity = bind_identity(seq, model, sources, IdentityContext(), property_id=spec.property_id)
+    harness = build_harness(seq, model, oracle=spec.oracle, sources=sources)
+    assert harness is not None
+    tools = ToolStatus("available", "available", "1.0.0", "0.8.30")
+    base = _Base(seq, spec, spec.oracle, "default", identity, tools)
+
+    ok_logs = [event_log(1, 0, 1), event_log(2, 0, 1), event_log(2, 1, 1), event_log(9, 2, 1)]
+    ok_script = f"import json; print(json.dumps(json.loads({forge_json(ok_logs)!r})))"
+    ok_proc, ok_report = run_bounded_json_subprocess(
+        [sys.executable, "-c", ok_script], cwd=tmp_path, timeout=5.0
+    )
+    assert ok_proc.started and ok_report is not None
+    ok_obs = interpret(
+        base,
+        harness,
+        0,
+        ok_proc.stdout,
+        ok_proc.stderr,
+        report=ok_report,
+    )
+    assert ok_obs.outcome is Outcome.PROPERTY_VIOLATED
+    assert ok_obs.result is not None and ok_obs.result.call_results == (1, 1)
+
+    fail_raw = forge_json([], "Failure", f"revert {fake_bearer} {fake_pat}") + f" {fake_pwd}"
+    fail_obs = interpret(base, harness, 1, fail_raw, f"err {fake_aws} {fake_pem}")
+    assert fail_obs.outcome is Outcome.EXECUTION_FAILED and fail_obs.result is not None
+    for secret in (
+        "synthetic-ci-token-98765",
+        fake_pat,
+        fake_aws,
+        "synthetic_secret_value",
+        fake_pem,
+    ):
+        assert secret not in fail_obs.reason
+        assert secret not in fail_obs.stdout_tail
+        assert secret not in fail_obs.result.failure_reason
+        assert secret not in fail_obs.result.stdout_tail
+        assert secret not in fail_obs.result.stderr_tail
+
+    # Output-size cap and timeout fail closed and never return a parsed JSON report.
+    capped_proc, capped_report = run_bounded_json_subprocess(
+        [sys.executable, "-c", "import sys; sys.stdout.write('{\"k\":\"' + 'x'*4096 + '\"}')"],
+        cwd=tmp_path,
+        timeout=5.0,
+        max_output_bytes=512,
+    )
+    assert capped_proc.output_limit_exceeded and capped_report is None
+
+    timed_proc, timed_report = run_bounded_json_subprocess(
+        [sys.executable, "-c", "import time; print('{}', flush=True); time.sleep(5)"],
+        cwd=tmp_path,
+        timeout=0.2,
+    )
+    assert timed_proc.timed_out and timed_report is None

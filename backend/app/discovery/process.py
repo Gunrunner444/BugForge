@@ -13,7 +13,9 @@ usage across multiple files. Pipe output is bounded incrementally here.
 
 from __future__ import annotations
 
+import json
 import os
+import re
 import selectors
 import shutil
 import signal
@@ -21,6 +23,7 @@ import subprocess
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from app.security_testing.secrets import redact_text
 
@@ -154,7 +157,73 @@ def _decode_capped(chunks: list[bytes], limit: int) -> str:
     return data.decode("utf-8", "replace")
 
 
-def run_bounded_subprocess(
+_EVM_LOG_HEX_RE = re.compile(r"^0x[0-9a-fA-F]+$")
+_EVM_LOG_HEX_KEYS = frozenset({"address", "topics", "data"})
+
+
+def _parse_json_object(stdout: str) -> dict[str, Any] | None:
+    """Parse the first JSON object from structured tool stdout, or return None."""
+    start = stdout.find("{")
+    if start < 0:
+        return None
+    try:
+        value = json.loads(stdout[start:])
+    except ValueError:
+        for line in stdout.splitlines():
+            stripped = line.strip()
+            if stripped.startswith("{"):
+                try:
+                    value = json.loads(stripped)
+                except ValueError:
+                    continue
+                break
+        else:
+            return None
+    return value if isinstance(value, dict) else None
+
+
+def _sanitize_structured_json(
+    value: Any,
+    *,
+    in_logs_entry: bool = False,
+    preserve_hex: bool = False,
+) -> Any:
+    """Redact all credential patterns in parsed JSON while preserving EVM log hex.
+
+    Only pure ``0x``-prefixed hex strings strictly inside ``logs[].address``,
+    ``logs[].topics[*]``, and ``logs[].data`` are exempted from the
+    high-entropy hex redactor so ABI/event decoding remains intact. Every other
+    string (including failure reasons, traces, decoded logs, and non-hex log
+    values) passes through ``redact_text``.
+    """
+    if isinstance(value, str):
+        if preserve_hex and _EVM_LOG_HEX_RE.fullmatch(value):
+            return value
+        return redact_text(value)
+    if isinstance(value, list):
+        return [
+            _sanitize_structured_json(
+                item,
+                in_logs_entry=in_logs_entry and isinstance(item, dict),
+                preserve_hex=preserve_hex and isinstance(item, str),
+            )
+            for item in value
+        ]
+    if isinstance(value, dict):
+        cleaned: dict[Any, Any] = {}
+        for key, item in value.items():
+            clean_key = redact_text(key) if isinstance(key, str) else key
+            if key == "logs" and isinstance(item, list):
+                cleaned[clean_key] = _sanitize_structured_json(item, in_logs_entry=True)
+            elif in_logs_entry and key in _EVM_LOG_HEX_KEYS:
+                cleaned[clean_key] = _sanitize_structured_json(item, preserve_hex=True)
+            else:
+                cleaned[clean_key] = _sanitize_structured_json(item)
+        return cleaned
+    return value
+
+
+def _run_bounded_subprocess_raw(
     argv: list[str],
     *,
     cwd: Path | None = None,
@@ -163,14 +232,12 @@ def run_bounded_subprocess(
     env: dict[str, str] | None = None,
     max_output_bytes: int = MAX_SUBPROCESS_OUTPUT_BYTES,
     max_timeout_output_bytes: int = MAX_TIMEOUT_OUTPUT_BYTES,
-) -> BoundedProcessResult:
-    """Spawn a subprocess in its own session with incremental bounded pipe capture.
+) -> tuple[BoundedProcessResult, str]:
+    """Run a bounded subprocess and return ``(redacted_result, completed_raw_stdout)``.
 
-    - Reads stdout and stderr incrementally; kills the process group immediately
-      if either stream exceeds ``max_output_bytes``.
-    - Kills and reaps the entire process group on timeout or cancellation
-      (``KeyboardInterrupt`` / unexpected exceptions).
-    - Caps returned partial output on timeout to ``max_timeout_output_bytes``.
+    ``completed_raw_stdout`` is populated only on a normal, non-timed-out,
+    within-budget exit so callers that parse structured JSON never bypass
+    timeout, size, or redaction controls on returned results.
     """
     if timeout <= 0:
         timeout = 0.01
@@ -187,13 +254,16 @@ def run_bounded_subprocess(
             preexec_fn=limit_child_resources,
         )
     except OSError as exc:
-        return BoundedProcessResult(
-            started=False,
-            timed_out=False,
-            output_limit_exceeded=False,
-            return_code=None,
-            stdout="",
-            stderr=redact_text(str(exc)),
+        return (
+            BoundedProcessResult(
+                started=False,
+                timed_out=False,
+                output_limit_exceeded=False,
+                return_code=None,
+                stdout="",
+                stderr=redact_text(str(exc)),
+            ),
+            "",
         )
 
     stdout_chunks: list[bytes] = []
@@ -282,34 +352,111 @@ def run_bounded_subprocess(
             _terminate_process_group(proc)
 
     if limit_exceeded:
-        return BoundedProcessResult(
-            started=True,
-            timed_out=False,
-            output_limit_exceeded=True,
-            return_code=None,
-            stdout="",
-            stderr="subprocess output exceeded the captured output limit",
+        return (
+            BoundedProcessResult(
+                started=True,
+                timed_out=False,
+                output_limit_exceeded=True,
+                return_code=None,
+                stdout="",
+                stderr="subprocess output exceeded the captured output limit",
+            ),
+            "",
         )
     if timed_out:
         cap = min(max_output_bytes, max_timeout_output_bytes)
         out_text = redact_text(_decode_capped(stdout_chunks, cap))
         err_text = redact_text(_decode_capped(stderr_chunks, cap) or "timed out")
-        return BoundedProcessResult(
-            started=True,
-            timed_out=True,
-            output_limit_exceeded=False,
-            return_code=None,
-            stdout=out_text,
-            stderr=err_text,
+        return (
+            BoundedProcessResult(
+                started=True,
+                timed_out=True,
+                output_limit_exceeded=False,
+                return_code=None,
+                stdout=out_text,
+                stderr=err_text,
+            ),
+            "",
         )
-    return BoundedProcessResult(
-        started=True,
-        timed_out=False,
-        output_limit_exceeded=False,
-        return_code=proc.returncode,
-        stdout=redact_text(_decode_capped(stdout_chunks, max_output_bytes)),
-        stderr=redact_text(_decode_capped(stderr_chunks, max_output_bytes)),
+    raw_stdout = _decode_capped(stdout_chunks, max_output_bytes)
+    raw_stderr = _decode_capped(stderr_chunks, max_output_bytes)
+    return (
+        BoundedProcessResult(
+            started=True,
+            timed_out=False,
+            output_limit_exceeded=False,
+            return_code=proc.returncode,
+            stdout=redact_text(raw_stdout),
+            stderr=redact_text(raw_stderr),
+        ),
+        raw_stdout,
     )
+
+
+def run_bounded_subprocess(
+    argv: list[str],
+    *,
+    cwd: Path | None = None,
+    timeout: float = 30.0,
+    stdin: str = "",
+    env: dict[str, str] | None = None,
+    max_output_bytes: int = MAX_SUBPROCESS_OUTPUT_BYTES,
+    max_timeout_output_bytes: int = MAX_TIMEOUT_OUTPUT_BYTES,
+) -> BoundedProcessResult:
+    """Spawn a subprocess in its own session with incremental bounded pipe capture.
+
+    - Reads stdout and stderr incrementally; kills the process group immediately
+      if either stream exceeds ``max_output_bytes``.
+    - Kills and reaps the entire process group on timeout or cancellation
+      (``KeyboardInterrupt`` / unexpected exceptions).
+    - Caps returned partial output on timeout to ``max_timeout_output_bytes``.
+    - Always redacts returned ``stdout`` and ``stderr``.
+    """
+    result, _raw_stdout = _run_bounded_subprocess_raw(
+        argv,
+        cwd=cwd,
+        timeout=timeout,
+        stdin=stdin,
+        env=env,
+        max_output_bytes=max_output_bytes,
+        max_timeout_output_bytes=max_timeout_output_bytes,
+    )
+    return result
+
+
+def run_bounded_json_subprocess(
+    argv: list[str],
+    *,
+    cwd: Path | None = None,
+    timeout: float = 30.0,
+    stdin: str = "",
+    env: dict[str, str] | None = None,
+    max_output_bytes: int = MAX_SUBPROCESS_OUTPUT_BYTES,
+    max_timeout_output_bytes: int = MAX_TIMEOUT_OUTPUT_BYTES,
+) -> tuple[BoundedProcessResult, dict[str, Any] | None]:
+    """Run a bounded subprocess whose stdout carries a structured JSON document.
+
+    Returned ``BoundedProcessResult.stdout`` and ``stderr`` are always fully
+    redacted. The parsed JSON document is sanitized with ``redact_text`` across
+    all string fields except pure ``0x`` hex values inside ``logs[].address``,
+    ``logs[].topics[*]``, and ``logs[].data`` needed for EVM event decoding.
+    """
+    result, raw_stdout = _run_bounded_subprocess_raw(
+        argv,
+        cwd=cwd,
+        timeout=timeout,
+        stdin=stdin,
+        env=env,
+        max_output_bytes=max_output_bytes,
+        max_timeout_output_bytes=max_timeout_output_bytes,
+    )
+    if not raw_stdout or not result.started or result.timed_out or result.output_limit_exceeded:
+        return result, None
+    parsed = _parse_json_object(raw_stdout)
+    if parsed is None:
+        return result, None
+    sanitized = _sanitize_structured_json(parsed)
+    return result, sanitized if isinstance(sanitized, dict) else None
 
 
 def tool_path(name: str) -> str | None:

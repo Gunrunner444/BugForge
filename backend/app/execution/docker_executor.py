@@ -23,6 +23,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import math
+import os
 import shlex
 import subprocess
 import time
@@ -263,6 +264,16 @@ class DockerTestExecutor(TestExecutor):
             "ALL",
             "--security-opt",
             "no-new-privileges",
+        ]
+        # Match the non-root host UID:GID so owner-only (0700) temporary
+        # input/output bind mounts remain accessible under --cap-drop ALL
+        # on Linux without broadening host directory permissions or running
+        # as root inside images that omit a USER directive.
+        if hasattr(os, "getuid") and hasattr(os, "getgid"):
+            uid, gid = os.getuid(), os.getgid()
+            if uid != 0:
+                args += ["--user", f"{uid}:{gid}"]
+        args += [
             "-w",
             config.working_directory,
             # Working directory (test files) — read-only inside container
