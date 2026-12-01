@@ -129,6 +129,11 @@ def reset_treesitter_cache() -> None:
         _CONFIGURED_CACHE_DIR = None
 
 
+def load_treesitter_language(ts_id: str) -> object | None:
+    """Load a tree-sitter grammar strictly through the offline acquisition policy."""
+    return _language(ts_id)
+
+
 def _language(ts_id: str) -> object | None:
     global _CONFIGURED_CACHE_DIR
     with _LOCK:
@@ -148,8 +153,18 @@ def _language(ts_id: str) -> object | None:
                     configure_fn(pack_config_cls(cache_dir=configured_dir))
                     _CONFIGURED_CACHE_DIR = configured_dir
 
-            downloaded_fn = getattr(tslp, "downloaded_languages", None)
-            if callable(downloaded_fn) and not settings.allow_runtime_grammar_download:
+            if not settings.allow_runtime_grammar_download:
+                downloaded_fn = getattr(tslp, "downloaded_languages", None)
+                if not callable(downloaded_fn):
+                    reason = "local grammar inventory unavailable (runtime download disabled)"
+                    logger.warning(
+                        "Tree-sitter grammar %s unavailable: %s",
+                        ts_id,
+                        reason,
+                    )
+                    _UNAVAILABLE.add(ts_id)
+                    _UNAVAILABLE_REASONS[ts_id] = reason
+                    return None
                 local_grammars = set(downloaded_fn())
                 if ts_id not in local_grammars:
                     reason = "grammar not installed locally (runtime download disabled)"
@@ -163,6 +178,8 @@ def _language(ts_id: str) -> object | None:
                     return None
 
             lang = tslp.get_language(ts_id)
+            if lang is None:
+                raise ValueError(f"grammar loader returned None for {ts_id}")
         except Exception as exc:  # pragma: no cover - environment-specific
             logger.warning("Tree-sitter grammar %s unavailable: %s", ts_id, exc)
             _UNAVAILABLE.add(ts_id)

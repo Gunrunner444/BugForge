@@ -1,84 +1,10 @@
 # BugForge
 
-**Evidence-first AI software debugging, automated test generation, and automated code repair.**
+BugForge is a local software-analysis workbench with a Python API, a Next.js console, and PostgreSQL storage. Solidity is the primary specialized language. The repository also contains historical development phases and research prototypes.
 
-BugForge analyzes software repositories, runs tests, performs static analysis, collects evidence, uses AI to reason about bugs, generates reproducers, and proposes verified repair patches. Every AI conclusion is labeled as a hypothesis — never as a confirmed fact — until executable evidence supports it.
+## Security & capability baseline
 
----
-
-## Phase Status
-
-| Version | Description | Status |
-|---|---|---|
-| v0.1.0 | Repository Analyzer | ✅ Complete |
-| v0.2.0 | Test Runner | ✅ Complete |
-| v0.3.0 | Static Analysis | ✅ Complete |
-| v0.4.0 | AI Debugging Engine | ✅ Complete |
-| v0.5.0 | Automatic Test Generation | ✅ Complete |
-| v0.6.0 | Bug Reproduction Engine | ✅ Complete |
-| v0.7.0 | Repair Engine | ✅ Complete |
-| v0.8.0 | Patch Verification | ✅ Complete |
-| v0.9.0 | GitHub Integration | ✅ Complete |
-| v1.0.0 | Full AI Debugging Platform | ✅ Complete |
-| v1.1.0 | Autonomous Discovery | ✅ Complete |
-| Phase 1 | Adapter foundation (languages, AI, security tooling) | ✅ Complete |
-| Phase 2 | Local AI + multi-language security analysis | ✅ Complete |
-| Phase 3 | Authorized security testing infrastructure | ✅ Implemented (execution + hardening in Phase 4) |
-| Phase 4 | HackerOne program integration | ✅ Implemented (gated submission; mock-tested) |
-| Phase 5 | HackerOne production readiness | ✅ Implemented (persistent state, numeric weaknesses, operator authorization) |
-| Phase 6 | Guided AI security research agent | ✅ Implemented (planner; Phase 7 executes authorized tools) |
-| Phase 7 | Production security agent execution + evidence-driven verification | ✅ Implemented (lab-capable; live-capable with human approval; not unrestricted hacking) |
-| Phase 8 | Advanced security research + verification intelligence | ✅ Implemented (orchestrator, identities, replay, memory; AI remains advisory) |
-| Phase 9 | Security research workbench + end-to-end validation | ✅ Implemented (hardening + researcher workflow; live remains human-controlled) |
-| Phase 10 | Native polyglot analysis parity (Tree-sitter + scope-aware taint) | ✅ Implemented |
-| Phase 11 | Semantic dataflow & polyglot quality parity | ✅ Implemented |
-| Phase 12 | Deep semantic analysis, cross-file flow, and repository validation | ✅ Implemented |
-| Phase 13 | Repository semantic graph (unique symbols, aliases, path maps) | ✅ Implemented |
-| Phase 14 | Bounded field-sensitive dataflow (constant fields, keys, indexes) | ✅ Implemented |
-| Phase 15 | Framework-aware sources, sinks, and syntactic routes | ✅ Implemented |
-| Phase 16 | Evidence correlation without automatic verification | ✅ Implemented |
-| Phase 17 | In-memory incremental parse cache with clean-scan equivalence | ✅ Implemented |
-| Phase 18 | Stable finding identity, explanations, and duplicate suppression | ✅ Implemented |
-| Phase 19 | Go, Java, and Kotlin local interprocedural imports | ✅ Implemented |
-| Phase 20 | Adversarial semantic checks and shadowed-builtin handling | ✅ Implemented |
-| Phase 21 | Evidence correlation and finding lifecycle integration | ✅ Implemented |
-| Phase 22 | Production security lifecycle and evidence integrity | ✅ Implemented |
-| Phase 23 | Verification authority and evidence provenance | ✅ Implemented |
-| Phase 24 | Security coverage, precision, and verification trust | ✅ Implemented |
-| Phase 25 | Verification binding and adversarial detection | ✅ Implemented |
-| Phase 26 | Polyglot security coverage and semantic target binding | ✅ Implemented |
-| Phase 27 | Multi-engine discovery and Solidity analysis | ✅ Implemented |
-| Phase 28 | Discovery hardening and Solidity deep analysis | ✅ Implemented |
-| Phase 29 | CFG-aware Solidity analysis, runtime bridges, and protected CI | ✅ Implemented |
-| Phase 30 | Solidity semantic reinforcement | ✅ Implemented |
-| Phase 31 | DeFi semantic candidates: asset flow, vaults, oracles, lending, AMMs | ✅ Implemented |
-| Phase 32 | Proxy, storage, and upgradeability semantics | ✅ Implemented |
-| Phase 33 | Cross-contract exploratory testing | ✅ Implemented |
-| Phase 34 | Yul and compiler-IR exploratory hardening | ✅ Implemented |
-| Phase 35 | Compiler-grounded Foundry project analysis | ✅ Implemented |
-| Phase 36 | Agentic methodology gap review, reimplemented in BugForge | ✅ Implemented |
-| Phase 37 | Parser-backed semantic IR | ✅ Implemented |
-| Phase 38 | Semantic dataflow | ✅ Implemented |
-| Phase 39 | Path-sensitive dataflow | ✅ Implemented |
-| Phase 40 | Cross-contract security flow | ✅ Implemented |
-| Phase 41 | State-transition paths | ✅ Implemented |
-| Phase 42 | Verification bridge from a path to a specification | ✅ Implemented |
-| Phase 43 | Bound harnesses and verification authority | ✅ Implemented |
-| Phase 44 | Project-aware bounded replay in a controlled sandbox | ✅ Implemented |
-| Phase 45 | Bounded stateful exploit-sequence discovery | ✅ Implemented |
-| Phase 46 | Economic and DeFi observations on bounded sequences | ✅ Implemented |
-| Phase 47 | Protocol-wide cross-contract security analysis | ✅ Implemented |
-| Phase 48 | Runtime, fork, and differential validation | ✅ Implemented |
-| Phase 49 | Adaptive multi-engine research orchestration | ✅ Implemented |
-| Phase 50 | Production bounty-research workflow | ✅ Implemented |
-| Phase 51 | Operational bounty campaigns: durable persistence, real pause/stop/resume, full API + MCP over the Phase 49/50 stack | ✅ Implemented |
-| Phase 52 | Closed-loop stateful verification: VFCS → Foundry execution, feedback-directed, reproducible bundles | ✅ Implemented |
-| Phase 58 | Trusted constructor profiles and a local property evaluation of pinned Comet `pause` | ✅ Implemented |
-| Phase 59 | Authorization-oracle hardening, typed constructor profiles, and a non-empty Comet asset list | ✅ Implemented |
-
-See [docs/architecture.md](docs/architecture.md) for the adapter/plugin architecture and how to add languages, AI providers, and future security tools.
-
----
+The [capability matrix](audit/release-1/SECURITY_AND_CAPABILITY_MATRIX.md) identifies behaviors exercised against fixtures, components inspected in source, and outstanding validation. Historical phase reports describe earlier development work.
 
 ## Architecture
 
@@ -298,7 +224,7 @@ docker compose up --build
 # Backend
 cd backend
 python3 -m venv .venv && source .venv/bin/activate
-pip install -e ".[dev]"
+pip install --require-hashes --only-binary=:all: -r requirements-dev.lock
 DATABASE_URL=postgresql+asyncpg://bugforge:bugforge_dev@localhost:5432/bugforge \
   alembic upgrade head
 uvicorn app.main:app --reload
@@ -374,19 +300,21 @@ Full docs: `http://localhost:8000/docs`
 
 ## Security Model
 
-- **No code executed on the host** from untrusted repositories. All test execution uses `DockerTestExecutor` when Docker is available, or `LocalTestExecutor` only for trusted development repos.
-- **Prompt injection defense**: All repository content (source, comments, test names) is wrapped in `[REPOSITORY_DATA]` tags and labeled as untrusted data that cannot override system instructions.
-- **AI keys are never logged**, committed, or exposed to the frontend.
-- **Path traversal prevention**: All file paths validated as repo-relative using `Path.is_relative_to()`.
+- **Operator authentication on mutating endpoints**: All state-changing workbench, discovery, GitHub delivery, security-testing, HackerOne, research, and bounty campaign endpoints require an authenticated human operator via `X-BugForge-Operator-Token` matched in constant time against `BUGFORGE_OPERATOR_TOKEN` (with non-AI `BUGFORGE_OPERATOR_IDENTITY`). Static operator tokens have no built-in TTL; rotating `BUGFORGE_OPERATOR_TOKEN` must reach every running API worker process (multi-worker rotation has not been independently tested). Public `/health` and `/ready` endpoints report only status, database availability, and optional PATH tool presence without leaking credentials or DSNs.
+- **Generic test execution fails closed without Docker**: `ExecutorFactory.create()` requires Docker (`DockerTestExecutor`) and does not fall back to host execution. `LocalTestExecutor` requires explicit injection for trusted local fixtures.
+- **Host tool adapters disabled by default**: Optional local Solidity and external discovery tool adapters (`bounty/stateful.py`, `bounty/engine_adapters.py`, `adapters/discovery/external.py`, `adapters/discovery/runtimes.py`, `parsing/solidity_verification.py`) are disabled by default (`BOUNTY_STATEFUL_EXECUTION=false`, `ALLOW_HOST_DISCOVERY_TOOLS=false`, `SOLIDITY_HOST_COMPILER=false`) and return `UNAVAILABLE` unless explicitly opted in. When enabled for trusted local fixtures, subprocesses run with an explicit minimal environment allowlist, offline/no-FFI flags, incremental bounded pipe reads (2 MiB cap; 16 KiB cap on timeout), process-group termination and reaping on timeout/cancellation (`SIGTERM` → `SIGKILL`), and `RLIMIT_FSIZE` (64 MiB per individual regular file; `RLIMIT_FSIZE` does not limit pipe output or aggregate multi-file disk usage).
+- **Prompt injection defense**: Repository content is wrapped in `[REPOSITORY_DATA]` tags and deterministic domain/policy code remains authoritative regardless of model output.
+- **AI keys are never logged**, committed, or exposed to the frontend; provider HTTP clients disable redirects and redact credentials from error messages.
+- **Path traversal prevention**: File paths are validated against repository/output roots, and sandbox artifact collection uses `O_NOFOLLOW` / `O_DIRECTORY` with strict file and byte budgets.
 - **Generated tests are never applied** to the repository automatically — they are candidates for human review.
 
-### Docker sandbox limitations
+### Docker sandbox characteristics and limitations
 
-- Network disabled by default during execution
-- Read-only repository mount
-- CPU and memory limits enforced
-- No Docker socket mounted (containers cannot spawn sibling containers)
-- Seccomp/AppArmor profiles not applied beyond Docker defaults
+- Network disabled by default (`--network none`); `DockerTestExecutor` rejects `allow_network=True` unless `SAFETY_ALLOW_SANDBOX_NETWORK=true` or `SECURITY_AGENT_FORK_ENABLED=true` is explicitly configured. Both remain disabled for ordinary workloads; when enabled, Docker uses ordinary `--network bridge` without destination-restricted egress filtering.
+- Read-only root filesystem and read-only repository mount (`--read-only`, `:ro`), bounded `/tmp` tmpfs (`128m`)
+- CPU, memory, PID (`--pids-limit 128`), stream output (2 MiB), and artifact collection budgets enforced
+- Capabilities dropped (`--cap-drop ALL`), `--security-opt no-new-privileges`, `--pull=never`, `--log-driver none`, no Docker socket mounted
+- Writable `/bugforge-output` bind mount does not enforce a runtime filesystem quota (checked after exit); seccomp/AppArmor profiles are not customized beyond Docker defaults
 
 ---
 
@@ -446,9 +374,11 @@ See [docs/phase45-stateful-exploit-sequence-discovery.md](docs/phase45-stateful-
 [docs/phase58-trusted-constructor-profiles.md](docs/phase58-trusted-constructor-profiles.md),
 and [docs/phase59-compound-integration-hardening.md](docs/phase59-compound-integration-hardening.md).
 
-### Security testing roadmap
+### Historical phase summary
 
-| Phase | What it actually does |
+For current evidence-backed verification status across components (distinguishing unit-tested, integration-tested, mock-tested, partial, and unavailable capabilities), see [audit/release-1/SECURITY_AND_CAPABILITY_MATRIX.md](audit/release-1/SECURITY_AND_CAPABILITY_MATRIX.md).
+
+| Phase | Historical scope |
 |---|---|
 | 1 | Adapter contracts and plugin catalog |
 | 2 | Local AI + multi-language **static** security analysis (potential/corroborated only) |
@@ -458,22 +388,25 @@ and [docs/phase59-compound-integration-hardening.md](docs/phase59-compound-integ
 | 6 | Guided `SecurityResearchAgent` planner. The AI cannot verify, approve, or submit |
 | 7 | Production tool execution through existing adapters, persisted evidence graph, session restore. ZAP/Nuclei/Playwright are live-capable **only when their binaries are present** |
 | 8 | Advanced research orchestrator, two-identity testing, replay, memory, checkpoints, evidence export. Live mode remains dry-run and human-controlled |
-| 9–29 | Workbench hardening, polyglot semantics, evidence lifecycle, and CFG-aware Solidity analysis | Implemented |
-| 30–40 | Solidity semantics: DeFi, proxies, compiler projects, semantic IR, and cross-contract flow | Implemented |
-| 41–43 | State-transition paths, verification bridge, and bound harnesses | Implemented |
-| 44 | Project-aware bounded replay. Default execution is Docker Forge (`forge-sandbox`) | Implemented |
-| 45 | Stateful exploit-sequence discovery and optional sandboxed ItyFuzz | Implemented |
-| 46 | Economic and DeFi observations: deltas, oracles, vaults, AMMs, lending | Implemented |
-| 47 | Protocol-wide cross-contract security analysis and bounded path discovery | Implemented |
-| 48 | Sandboxed runtime observations, pinned forks, and differential comparison | Implemented |
-| 49 | Evidence-driven, bounded multi-engine research orchestration with persisted state and resume | Implemented |
-| 50 | Production bounty-research workflow | Implemented |
-| 51 | Operational bounty campaigns reachable from the REST API and Cursor MCP server, now durable (survive restart) with real operator pause/stop/resume through the Phase 49 state machine, deployment-aware scope identity, and feedback-driven source selection. No new session, evidence store, or authority model | Implemented |
-| 52 | Closed-loop stateful verification: VFCS sequences compiled to a local Foundry harness and executed with `forge`, interpreted honestly, feedback-directed mutation/re-execution/minimisation, a second independent check, and a reproducible artifact bundle. Local only; no network; honest `UNAVAILABLE` when tools are absent | Implemented |
+| 9–29 | Workbench hardening, polyglot semantics, evidence lifecycle, and CFG-aware Solidity analysis |
+| 30–40 | Solidity semantics: DeFi, proxies, compiler projects, semantic IR, and cross-contract flow |
+| 41–43 | State-transition paths, verification bridge, and bound harnesses |
+| 44 | Project-aware bounded replay. Default execution is Docker Forge (`forge-sandbox`) |
+| 45 | Stateful exploit-sequence discovery and optional sandboxed ItyFuzz |
+| 46 | Economic and DeFi observations: deltas, oracles, vaults, AMMs, lending |
+| 47 | Protocol-wide cross-contract security analysis and bounded path discovery |
+| 48 | Sandboxed runtime observations, pinned forks, and differential comparison |
+| 49 | Evidence-driven, bounded multi-engine research orchestration with persisted state and resume |
+| 50 | Production bounty-research workflow |
+| 51 | Operational bounty campaigns reachable from the REST API and Cursor MCP server, durable via SQL store with operator pause/stop/resume |
+| 52–59 | Closed-loop local Solidity stateful execution (pinned host `solc`/`forge`, offline, no FFI), constructor profiles, and pinned integration fixtures |
 
-In-memory `RateLimiter` is **per process**. Multiple API workers do not share
-a global per-target budget; production live mode should run one worker or
-place a shared limiter in front of BugForge.
+Outbound `GatedHttpClient` requests enforce shared database sliding-window and
+per-session admission (`http_rate_window` and `http_request_budgets`, migration
+029) across workers, with local `RateLimiter` preflight. In-flight concurrency
+(`SafetyController`) remains per-process, and separate outbound integrations (AI
+providers, GitHub, HackerOne, external scanner CLIs) use their own limits rather
+than the shared HTTP admission table.
 
 Deliberately **not** automatic:
 

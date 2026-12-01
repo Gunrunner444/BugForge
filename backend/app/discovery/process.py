@@ -1,56 +1,62 @@
 """Controlled local process execution for optional discovery tools.
 
-Commands are argument lists. BugForge secrets are stripped. Output is redacted.
-Nothing is downloaded. Startup, timeout, and a real exit are distinct states.
+Commands are argument lists. Child environments use an explicit minimal
+allowlist. Stdout and stderr are read incrementally under strict byte caps,
+timed-out/cancelled runs terminate and reap the entire child process group, and
+returned output is redacted. Nothing is downloaded. Startup, timeout,
+output-limit violation, and normal exits are distinct states.
+
+Note: POSIX ``RLIMIT_FSIZE`` bounds the maximum size of any single regular file
+written by a child process; it does not limit pipe output or aggregate disk
+usage across multiple files. Pipe output is bounded incrementally here.
 """
 
 from __future__ import annotations
 
 import os
+import selectors
 import shutil
+import signal
 import subprocess
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
 from app.security_testing.secrets import redact_text
 
-_STRIP = frozenset(
+# Explicit minimal environment allowlist for optional host tool subprocesses.
+# Any unlisted host variable (including AUTHORIZATION, COOKIE, tokens, keys,
+# DSNs, or cloud credentials) is never inherited by child processes.
+_ALLOWED_ENV_KEYS = frozenset(
     {
-        "SECRET_KEY",
-        "DATABASE_URL",
-        "BOUNTY_CAMPAIGN_DATABASE_URL",
-        "POSTGRES_PASSWORD",
-        "REDIS_URL",
-        "OPENAI_API_KEY",
-        "ANTHROPIC_API_KEY",
-        "AI_API_KEY",
-        "GITHUB_TOKEN",
-        "GITHUB_APP_PRIVATE_KEY",
-        "HACKERONE_API_TOKEN",
-        "HACKERONE_API_USERNAME",
-        "BUGFORGE_OPERATOR_TOKEN",
-        "SSH_AUTH_SOCK",
+        "PATH",
+        "HOME",
+        "TMPDIR",
+        "TMP",
+        "TEMP",
+        "LANG",
+        "LC_ALL",
+        "LC_CTYPE",
+        "NO_COLOR",
+        "TZ",
+        "TERM",
     }
 )
 
-_SENSITIVE_MARKERS = (
-    "SECRET",
-    "TOKEN",
-    "PASSWORD",
-    "PASSWD",
-    "API_KEY",
-    "PRIVATE_KEY",
-    "CREDENTIAL",
-    "DATABASE_URL",
-    "AUTH_SOCK",
-)
-
 MAX_SUBPROCESS_OUTPUT_BYTES = 2 * 1024 * 1024
+MAX_TIMEOUT_OUTPUT_BYTES = 16 * 1024
 MAX_SUBPROCESS_FILE_BYTES = 64 * 1024 * 1024
+_READ_CHUNK_BYTES = 8192
+_KILL_GRACE_SECONDS = 0.2
 
 
 def limit_child_resources() -> None:
-    """Apply best-effort POSIX file-size bounds to optional local tool subprocesses."""
+    """Apply best-effort POSIX single-file size limit (RLIMIT_FSIZE) to a child.
+
+    RLIMIT_FSIZE bounds the maximum size of each regular file created by the
+    child process; it does not bound pipe output or aggregate multi-file disk
+    usage.
+    """
     try:
         import resource
 
@@ -59,6 +65,18 @@ def limit_child_resources() -> None:
         )
     except (ImportError, OSError, ValueError):
         return
+
+
+@dataclass(frozen=True)
+class BoundedProcessResult:
+    """Outcome of a bounded, process-group-isolated subprocess invocation."""
+
+    started: bool
+    timed_out: bool
+    output_limit_exceeded: bool
+    return_code: int | None
+    stdout: str
+    stderr: str
 
 
 @dataclass(frozen=True)
@@ -78,6 +96,222 @@ class ProcessResult:
     available: bool
 
 
+def minimal_child_env(extra: dict[str, str] | None = None) -> dict[str, str]:
+    """Construct a minimal child environment strictly from an explicit allowlist."""
+    env: dict[str, str] = {}
+    for key in _ALLOWED_ENV_KEYS:
+        value = os.environ.get(key)
+        if value is not None:
+            env[key] = value
+    env.setdefault("PATH", "/usr/bin:/bin")
+    env["NO_COLOR"] = "1"
+    if extra:
+        env.update(extra)
+    return env
+
+
+def _env() -> dict[str, str]:
+    return minimal_child_env()
+
+
+def _terminate_process_group(proc: subprocess.Popen[bytes]) -> None:
+    """Terminate and reap the child's entire process group (SIGTERM -> SIGKILL)."""
+    pid = proc.pid
+    try:
+        os.killpg(pid, signal.SIGTERM)
+    except (ProcessLookupError, PermissionError, OSError):
+        try:
+            proc.terminate()
+        except OSError:
+            pass
+    try:
+        proc.wait(timeout=_KILL_GRACE_SECONDS)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError, OSError):
+            try:
+                proc.kill()
+            except OSError:
+                pass
+        try:
+            proc.wait(timeout=2.0)
+        except subprocess.TimeoutExpired:
+            pass
+    else:
+        # Even if the session leader exited promptly, ensure any surviving
+        # descendants in the same process group receive SIGKILL.
+        try:
+            os.killpg(pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError, OSError):
+            pass
+
+
+def _decode_capped(chunks: list[bytes], limit: int) -> str:
+    data = b"".join(chunks)
+    if len(data) > limit:
+        data = data[:limit]
+    return data.decode("utf-8", "replace")
+
+
+def run_bounded_subprocess(
+    argv: list[str],
+    *,
+    cwd: Path | None = None,
+    timeout: float = 30.0,
+    stdin: str = "",
+    env: dict[str, str] | None = None,
+    max_output_bytes: int = MAX_SUBPROCESS_OUTPUT_BYTES,
+    max_timeout_output_bytes: int = MAX_TIMEOUT_OUTPUT_BYTES,
+) -> BoundedProcessResult:
+    """Spawn a subprocess in its own session with incremental bounded pipe capture.
+
+    - Reads stdout and stderr incrementally; kills the process group immediately
+      if either stream exceeds ``max_output_bytes``.
+    - Kills and reaps the entire process group on timeout or cancellation
+      (``KeyboardInterrupt`` / unexpected exceptions).
+    - Caps returned partial output on timeout to ``max_timeout_output_bytes``.
+    """
+    if timeout <= 0:
+        timeout = 0.01
+    child_env = minimal_child_env() if env is None else dict(env)
+    try:
+        proc = subprocess.Popen(
+            argv,
+            cwd=cwd,
+            stdin=subprocess.PIPE if stdin else subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env=child_env,
+            start_new_session=True,
+            preexec_fn=limit_child_resources,
+        )
+    except OSError as exc:
+        return BoundedProcessResult(
+            started=False,
+            timed_out=False,
+            output_limit_exceeded=False,
+            return_code=None,
+            stdout="",
+            stderr=redact_text(str(exc)),
+        )
+
+    stdout_chunks: list[bytes] = []
+    stderr_chunks: list[bytes] = []
+    stdout_len = 0
+    stderr_len = 0
+    timed_out = False
+    limit_exceeded = False
+    selector = selectors.DefaultSelector()
+
+    try:
+        if stdin and proc.stdin is not None:
+            try:
+                proc.stdin.write(stdin.encode("utf-8", "replace"))
+            except BrokenPipeError:
+                pass
+            finally:
+                try:
+                    proc.stdin.close()
+                except OSError:
+                    pass
+
+        for stream_name, pipe in (("stdout", proc.stdout), ("stderr", proc.stderr)):
+            if pipe is not None:
+                os.set_blocking(pipe.fileno(), False)
+                selector.register(pipe, selectors.EVENT_READ, data=stream_name)
+
+        deadline = time.monotonic() + timeout
+        while selector.get_map():
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                timed_out = True
+                break
+            events = selector.select(timeout=min(remaining, 0.1))
+            for key, _mask in events:
+                stream_name = str(key.data)
+                fd = key.fileobj.fileno()  # type: ignore[union-attr]
+                try:
+                    chunk = os.read(fd, _READ_CHUNK_BYTES)
+                except BlockingIOError:
+                    continue
+                except OSError:
+                    chunk = b""
+                if not chunk:
+                    selector.unregister(key.fileobj)
+                    continue
+                if stream_name == "stdout":
+                    stdout_len += len(chunk)
+                    if stdout_len > max_output_bytes:
+                        limit_exceeded = True
+                        break
+                    stdout_chunks.append(chunk)
+                else:
+                    stderr_len += len(chunk)
+                    if stderr_len > max_output_bytes:
+                        limit_exceeded = True
+                        break
+                    stderr_chunks.append(chunk)
+            if limit_exceeded:
+                break
+
+        if timed_out or limit_exceeded:
+            _terminate_process_group(proc)
+        else:
+            remaining = max(0.01, deadline - time.monotonic())
+            try:
+                proc.wait(timeout=remaining)
+            except subprocess.TimeoutExpired:
+                timed_out = True
+                _terminate_process_group(proc)
+    except BaseException:
+        _terminate_process_group(proc)
+        raise
+    finally:
+        try:
+            selector.close()
+        except OSError:
+            pass
+        for pipe in (proc.stdin, proc.stdout, proc.stderr):
+            if pipe is not None:
+                try:
+                    pipe.close()
+                except OSError:
+                    pass
+        if proc.poll() is None:
+            _terminate_process_group(proc)
+
+    if limit_exceeded:
+        return BoundedProcessResult(
+            started=True,
+            timed_out=False,
+            output_limit_exceeded=True,
+            return_code=None,
+            stdout="",
+            stderr="subprocess output exceeded the captured output limit",
+        )
+    if timed_out:
+        cap = min(max_output_bytes, max_timeout_output_bytes)
+        out_text = redact_text(_decode_capped(stdout_chunks, cap))
+        err_text = redact_text(_decode_capped(stderr_chunks, cap) or "timed out")
+        return BoundedProcessResult(
+            started=True,
+            timed_out=True,
+            output_limit_exceeded=False,
+            return_code=None,
+            stdout=out_text,
+            stderr=err_text,
+        )
+    return BoundedProcessResult(
+        started=True,
+        timed_out=False,
+        output_limit_exceeded=False,
+        return_code=proc.returncode,
+        stdout=redact_text(_decode_capped(stdout_chunks, max_output_bytes)),
+        stderr=redact_text(_decode_capped(stderr_chunks, max_output_bytes)),
+    )
+
+
 def tool_path(name: str) -> str | None:
     return shutil.which(name)
 
@@ -86,18 +320,15 @@ def tool_version(name: str, args: tuple[str, ...] = ("--version",)) -> str:
     path = tool_path(name)
     if path is None:
         return ""
-    try:
-        completed = subprocess.run(
-            [path, *args],
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=5,
-            env=_env(),
-        )
-    except (OSError, subprocess.TimeoutExpired):
+    res = run_bounded_subprocess(
+        [path, *args],
+        timeout=5.0,
+        env=_env(),
+        max_output_bytes=64 * 1024,
+    )
+    if not res.started or res.timed_out or res.output_limit_exceeded:
         return ""
-    text = (completed.stdout or completed.stderr).strip().splitlines()
+    text = (res.stdout or res.stderr).strip().splitlines()
     return text[0][:120] if text else ""
 
 
@@ -119,7 +350,8 @@ def run_command(
             stderr=f"refusing path-qualified command {name}",
             available=False,
         )
-    if tool_path(argv[0]) is None:
+    executable = tool_path(argv[0])
+    if executable is None:
         return ProcessResult(
             started=False,
             timed_out=False,
@@ -128,77 +360,19 @@ def run_command(
             stderr=f"{argv[0]} is not installed",
             available=False,
         )
-    executable = tool_path(argv[0]) or argv[0]
-    try:
-        completed = subprocess.run(
-            [executable, *argv[1:]],
-            cwd=cwd,
-            input=stdin,
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            env=_env() if env is None else env,
-            start_new_session=True,
-            preexec_fn=limit_child_resources,
-        )
-    except subprocess.TimeoutExpired as exc:
-        stdout = (
-            exc.stdout.decode("utf-8", "replace")
-            if isinstance(exc.stdout, bytes)
-            else (exc.stdout or "")
-        )
-        stderr = (
-            exc.stderr.decode("utf-8", "replace")
-            if isinstance(exc.stderr, bytes)
-            else (exc.stderr or "")
-        )
-        return ProcessResult(
-            started=True,
-            timed_out=True,
-            return_code=None,
-            stdout=redact_text(stdout),
-            stderr=redact_text(stderr or "timed out"),
-            available=True,
-        )
-    except OSError as exc:
-        return ProcessResult(
-            started=False,
-            timed_out=False,
-            return_code=None,
-            stdout="",
-            stderr=redact_text(str(exc)),
-            available=True,
-        )
-    stdout_raw = completed.stdout or ""
-    stderr_raw = completed.stderr or ""
-    if (
-        len(stdout_raw.encode("utf-8", "replace")) > MAX_SUBPROCESS_OUTPUT_BYTES
-        or len(stderr_raw.encode("utf-8", "replace")) > MAX_SUBPROCESS_OUTPUT_BYTES
-    ):
-        return ProcessResult(
-            started=True,
-            timed_out=False,
-            return_code=None,
-            stdout="",
-            stderr="subprocess output exceeded the captured output limit",
-            available=True,
-        )
+    res = run_bounded_subprocess(
+        [executable, *argv[1:]],
+        cwd=cwd,
+        timeout=timeout,
+        stdin=stdin,
+        env=_env() if env is None else env,
+        max_output_bytes=MAX_SUBPROCESS_OUTPUT_BYTES,
+    )
     return ProcessResult(
-        started=True,
-        timed_out=False,
-        return_code=completed.returncode,
-        stdout=redact_text(stdout_raw),
-        stderr=redact_text(stderr_raw),
+        started=res.started,
+        timed_out=res.timed_out,
+        return_code=res.return_code,
+        stdout=res.stdout,
+        stderr=res.stderr,
         available=True,
     )
-
-
-def _env() -> dict[str, str]:
-    env: dict[str, str] = {}
-    for key, value in os.environ.items():
-        upper = key.upper()
-        if upper in _STRIP or any(marker in upper for marker in _SENSITIVE_MARKERS):
-            continue
-        env[key] = value
-    return env

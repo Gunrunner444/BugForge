@@ -4,6 +4,7 @@ import asyncio
 import json
 import os
 import subprocess
+import sys
 from pathlib import Path
 from uuid import uuid4
 
@@ -312,17 +313,19 @@ def test_direct_subprocess_wrappers_strip_host_secrets_and_harden_forge(
 
     captured: dict[str, object] = {}
 
+    from app.discovery.process import BoundedProcessResult
+
     def fake_run(cmd, **kwargs):
         captured["cmd"] = list(cmd)
         captured["env"] = dict(kwargs.get("env") or {})
         captured["toml"] = (Path(kwargs["cwd"]) / "foundry.toml").read_text(encoding="utf-8")
-        return subprocess.CompletedProcess(cmd, 0, stdout="Suite result: ok", stderr="")
+        return BoundedProcessResult(True, False, False, 0, "Suite result: ok", "")
 
     monkeypatch.setattr(
         "app.parsing.solidity_verification.shutil.which", lambda _: "/usr/bin/forge"
     )
-    monkeypatch.setattr("app.parsing.solidity_verification.subprocess.run", fake_run)
-    # Disabled by default: refuses host execution without invoking subprocess.run.
+    monkeypatch.setattr("app.discovery.process.run_bounded_subprocess", fake_run)
+    # Disabled by default: refuses host execution without invoking subprocess runner.
     code_off, _, err_off = _forge_runner("contract BugforgeReplay {}")
     assert code_off == 127 and "disabled" in err_off and not captured
 
@@ -397,21 +400,139 @@ def test_wp_a_host_execution_defaults_disabled_and_output_bounded(
             ExecutionConfig(["true"], str(src), allow_network=True), "bugforge-net-deny"
         )
 
-    # discovery.process.run_command fails closed when subprocess output exceeds 2 MiB.
-    monkeypatch.setattr("app.discovery.process.tool_path", lambda _name: "/usr/bin/true")
-    monkeypatch.setattr(
-        "app.discovery.process.subprocess.run",
-        lambda *_a, **_k: subprocess.CompletedProcess(
-            ["true"], 0, stdout="x" * (MAX_SUBPROCESS_OUTPUT_BYTES + 1), stderr=""
-        ),
+    # discovery.process.run_command enforces incremental bounded output on a real subprocess.
+    monkeypatch.setattr("app.discovery.process.tool_path", lambda _name: sys.executable)
+    overflow = run_command(
+        [
+            "python3",
+            "-c",
+            f"import sys; sys.stdout.write('x' * ({MAX_SUBPROCESS_OUTPUT_BYTES} + 4096))",
+        ],
+        cwd=tmp_path,
+        timeout=5.0,
     )
-    overflow = run_command(["true"], cwd=tmp_path)
+    assert overflow.started is True
     assert overflow.return_code is None
+    assert overflow.stdout == ""
     assert "output limit" in overflow.stderr
 
     # Passive AnalysisRequest on a disabled FoundryEngine returns UNAVAILABLE without spawning.
     res = FoundryEngine().start_campaign(AnalysisRequest(tmp_path, "solidity", target="Vault"))
     assert not res.executed and res.status.value == "unavailable"
+
+
+def test_r11_03_bounded_subprocess_env_allowlist_timeout_descendant_cleanup_and_cancel(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R11-03: verify allowlisted child env, incremental cap, bounded timeout, and pgid reaping."""
+    import json
+    import time
+
+    from app.discovery.process import (
+        MAX_TIMEOUT_OUTPUT_BYTES,
+        minimal_child_env,
+        run_bounded_subprocess,
+    )
+
+    # 1. Explicit child environment allowlist strips AUTHORIZATION, COOKIE, and arbitrary vars.
+    monkeypatch.setenv("AUTHORIZATION", "Bearer super-secret-marker")
+    monkeypatch.setenv("COOKIE", "session=secret-cookie")
+    monkeypatch.setenv("CUSTOM_UNLISTED_SECRET", "must-not-leak")
+    monkeypatch.setenv("AWS_SESSION_TOKEN", "aws-secret")
+    child_env = minimal_child_env()
+    for forbidden in ("AUTHORIZATION", "COOKIE", "CUSTOM_UNLISTED_SECRET", "AWS_SESSION_TOKEN"):
+        assert forbidden not in child_env
+
+    env_res = run_bounded_subprocess(
+        [sys.executable, "-c", "import json, os; print(json.dumps(sorted(os.environ.keys())))"],
+        cwd=tmp_path,
+        timeout=5.0,
+    )
+    assert env_res.started is True and env_res.return_code == 0
+    seen_keys = set(json.loads(env_res.stdout))
+    assert "AUTHORIZATION" not in seen_keys
+    assert "COOKIE" not in seen_keys
+    assert "CUSTOM_UNLISTED_SECRET" not in seen_keys
+    assert "PATH" in seen_keys and "NO_COLOR" in seen_keys
+
+    # 2. Incremental output cap terminates runaway writer before buffering gigabytes.
+    cap_res = run_bounded_subprocess(
+        [sys.executable, "-c", "import sys; sys.stdout.write('A' * 100000); sys.stdout.flush()"],
+        cwd=tmp_path,
+        timeout=5.0,
+        max_output_bytes=4096,
+    )
+    assert cap_res.started is True
+    assert cap_res.output_limit_exceeded is True
+    assert cap_res.return_code is None
+    assert cap_res.stdout == ""
+
+    # 3. Timeout caps partial output AND kills + reaps spawned descendant process in the same pgid.
+    pid_file = tmp_path / "descendant.pid"
+    script = (
+        "import subprocess, sys, time; "
+        f"p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)']); "
+        f"open({str(pid_file)!r}, 'w').write(str(p.pid)); "
+        "sys.stdout.write('B' * 32768); sys.stdout.flush(); "
+        "time.sleep(60)"
+    )
+    timeout_res = run_bounded_subprocess(
+        [sys.executable, "-c", script],
+        cwd=tmp_path,
+        timeout=0.5,
+        max_timeout_output_bytes=2048,
+    )
+    assert timeout_res.started is True
+    assert timeout_res.timed_out is True
+    assert timeout_res.return_code is None
+    assert len(timeout_res.stdout.encode("utf-8")) <= min(2048, MAX_TIMEOUT_OUTPUT_BYTES)
+    assert pid_file.exists()
+    descendant_pid = int(pid_file.read_text().strip())
+    # Give the OS a brief moment to finalize reaping after SIGKILL.
+    for _ in range(20):
+        try:
+            os.kill(descendant_pid, 0)
+        except ProcessLookupError:
+            break
+        time.sleep(0.05)
+    with pytest.raises(ProcessLookupError):
+        os.kill(descendant_pid, 0)
+
+    # 4. Cancellation (KeyboardInterrupt) kills and reaps the child process group cleanly.
+    cancel_pid_file = tmp_path / "cancel_descendant.pid"
+    cancel_script = (
+        "import subprocess, sys, time; "
+        f"p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)']); "
+        f"open({str(cancel_pid_file)!r}, 'w').write(str(p.pid)); "
+        "sys.stdout.write('ready\\n'); sys.stdout.flush(); "
+        "time.sleep(60)"
+    )
+    import selectors
+
+    orig_select = selectors.DefaultSelector.select
+    seen_ready = {"done": False}
+
+    def interrupting_select(self, timeout=None):
+        events = orig_select(self, timeout)
+        if cancel_pid_file.exists() and not seen_ready["done"]:
+            seen_ready["done"] = True
+            raise KeyboardInterrupt("simulated operator cancel")
+        return events
+
+    monkeypatch.setattr(selectors.DefaultSelector, "select", interrupting_select)
+    with pytest.raises(KeyboardInterrupt):
+        run_bounded_subprocess([sys.executable, "-c", cancel_script], cwd=tmp_path, timeout=5.0)
+    monkeypatch.undo()
+    assert cancel_pid_file.exists()
+    cancel_pid = int(cancel_pid_file.read_text().strip())
+    for _ in range(20):
+        try:
+            os.kill(cancel_pid, 0)
+        except ProcessLookupError:
+            break
+        time.sleep(0.05)
+    with pytest.raises(ProcessLookupError):
+        os.kill(cancel_pid, 0)
 
 
 def test_executor_factory_and_property_engine_fail_closed(

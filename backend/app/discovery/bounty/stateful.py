@@ -2138,25 +2138,20 @@ class StatefulExecutor:
             "assertion_id": base.spec.property_id if base.oracle.executable else "",
         }
         started = time.monotonic()
-        from app.discovery.process import MAX_SUBPROCESS_OUTPUT_BYTES, limit_child_resources
+        from app.discovery.process import MAX_SUBPROCESS_OUTPUT_BYTES, run_bounded_subprocess
 
         with tempfile.TemporaryDirectory(prefix="bugforge-vfcs-") as tmp:
             root = Path(tmp)
             scaffold(root, sources, harness.source, config)
             env = _safe_env(tmp)
-            try:
-                build = subprocess.run(
-                    [forge, *BUILD_ARGV[1:]],
-                    cwd=root,
-                    capture_output=True,
-                    text=True,
-                    timeout=self.timeout,
-                    check=False,
-                    env=env,
-                    start_new_session=True,
-                    preexec_fn=limit_child_resources,
-                )
-            except subprocess.TimeoutExpired:
+            build = run_bounded_subprocess(
+                [forge, *BUILD_ARGV[1:]],
+                cwd=root,
+                timeout=self.timeout,
+                env=env,
+                max_output_bytes=MAX_SUBPROCESS_OUTPUT_BYTES,
+            )
+            if build.timed_out:
                 return base.done(
                     Outcome.TIMEOUT,
                     f"forge build exceeded {self.timeout}s",
@@ -2166,21 +2161,17 @@ class StatefulExecutor:
                         "timeout", "not_run", "not_run", "not_run", "not_run", **common
                     ),
                 )
-            except (OSError, subprocess.SubprocessError) as exc:
+            if not build.started:
                 return base.done(
                     Outcome.EXECUTION_FAILED,
-                    f"forge did not start: {str(exc)[:160]}",
+                    f"forge did not start: {build.stderr[:160]}",
                     "spawn_failed",
                     harness=harness,
                     result=ExecutionResult(
                         "spawn_failed", "not_run", "not_run", "not_run", "not_run", **common
                     ),
                 )
-            if (
-                len((build.stdout or "").encode("utf-8", "replace")) > MAX_SUBPROCESS_OUTPUT_BYTES
-                or len((build.stderr or "").encode("utf-8", "replace"))
-                > MAX_SUBPROCESS_OUTPUT_BYTES
-            ):
+            if build.output_limit_exceeded:
                 return base.done(
                     Outcome.EXECUTION_FAILED,
                     "forge build output exceeded the captured output limit",
@@ -2192,13 +2183,13 @@ class StatefulExecutor:
                         "not_run",
                         "not_run",
                         "not_run",
-                        return_code=build.returncode,
+                        return_code=build.return_code,
                         failure_reason="output_limit_exceeded",
                         duration_ms=int((time.monotonic() - started) * 1000),
                         **common,
                     ),
                 )
-            if build.returncode != 0:
+            if build.return_code != 0:
                 return base.done(
                     Outcome.COMPILE_FAILED,
                     "the harness did not compile against this exact source set",
@@ -2210,7 +2201,7 @@ class StatefulExecutor:
                         "not_run",
                         "not_run",
                         "not_run",
-                        return_code=build.returncode,
+                        return_code=build.return_code,
                         failure_reason="compilation failed",
                         stdout_tail=_tail(build.stdout),
                         stderr_tail=_tail(build.stderr),
@@ -2218,19 +2209,14 @@ class StatefulExecutor:
                         **common,
                     ),
                 )
-            try:
-                proc = subprocess.run(
-                    [forge, *TEST_ARGV[1:]],
-                    cwd=root,
-                    capture_output=True,
-                    text=True,
-                    timeout=self.timeout,
-                    check=False,
-                    env=env,
-                    start_new_session=True,
-                    preexec_fn=limit_child_resources,
-                )
-            except subprocess.TimeoutExpired:
+            proc = run_bounded_subprocess(
+                [forge, *TEST_ARGV[1:]],
+                cwd=root,
+                timeout=self.timeout,
+                env=env,
+                max_output_bytes=MAX_SUBPROCESS_OUTPUT_BYTES,
+            )
+            if proc.timed_out:
                 return base.done(
                     Outcome.TIMEOUT,
                     f"forge test exceeded {self.timeout}s",
@@ -2240,20 +2226,17 @@ class StatefulExecutor:
                         "timeout", "ok", "not_run", "not_run", "not_run", **common
                     ),
                 )
-            except (OSError, subprocess.SubprocessError) as exc:
+            if not proc.started:
                 return base.done(
                     Outcome.EXECUTION_FAILED,
-                    f"forge test did not start: {str(exc)[:160]}",
+                    f"forge test did not start: {proc.stderr[:160]}",
                     "spawn_failed",
                     harness=harness,
                     result=ExecutionResult(
                         "spawn_failed", "ok", "not_run", "not_run", "not_run", **common
                     ),
                 )
-        if (
-            len((proc.stdout or "").encode("utf-8", "replace")) > MAX_SUBPROCESS_OUTPUT_BYTES
-            or len((proc.stderr or "").encode("utf-8", "replace")) > MAX_SUBPROCESS_OUTPUT_BYTES
-        ):
+        if proc.output_limit_exceeded:
             return base.done(
                 Outcome.EXECUTION_FAILED,
                 "forge test output exceeded the captured output limit",
@@ -2265,7 +2248,7 @@ class StatefulExecutor:
                     "failed",
                     "not_run",
                     "not_run",
-                    return_code=proc.returncode,
+                    return_code=proc.return_code,
                     failure_reason="output_limit_exceeded",
                     duration_ms=int((time.monotonic() - started) * 1000),
                     **common,
@@ -2275,7 +2258,7 @@ class StatefulExecutor:
         return interpret(
             base,
             harness,
-            proc.returncode,
+            proc.return_code if proc.return_code is not None else 1,
             proc.stdout,
             proc.stderr,
             duration_ms=duration,
@@ -3027,32 +3010,24 @@ def replay_bundle(
         }
     limit = timeout if timeout is not None else _timeout_setting()
     forge = tool_path("forge") or "forge"
-    from app.discovery.process import MAX_SUBPROCESS_OUTPUT_BYTES, limit_child_resources
+    from app.discovery.process import MAX_SUBPROCESS_OUTPUT_BYTES, run_bounded_subprocess
 
     with tempfile.TemporaryDirectory(prefix="bugforge-replay-") as tmp:
         root = Path(tmp)
         materialize_bundle(bundle, blobs, root)
         env = _safe_env(tmp)
-        try:
-            proc = subprocess.run(
-                [forge, *TEST_ARGV[1:]],
-                cwd=root,
-                capture_output=True,
-                text=True,
-                timeout=limit,
-                check=False,
-                env=env,
-                start_new_session=True,
-                preexec_fn=limit_child_resources,
-            )
-        except subprocess.TimeoutExpired:
-            return {"status": "timeout"}
-        except (OSError, subprocess.SubprocessError) as exc:
-            return {"status": "execution_failed", "reason": str(exc)[:160]}
-    if (
-        len((proc.stdout or "").encode("utf-8", "replace")) > MAX_SUBPROCESS_OUTPUT_BYTES
-        or len((proc.stderr or "").encode("utf-8", "replace")) > MAX_SUBPROCESS_OUTPUT_BYTES
-    ):
+        proc = run_bounded_subprocess(
+            [forge, *TEST_ARGV[1:]],
+            cwd=root,
+            timeout=limit,
+            env=env,
+            max_output_bytes=MAX_SUBPROCESS_OUTPUT_BYTES,
+        )
+    if proc.timed_out:
+        return {"status": "timeout"}
+    if not proc.started:
+        return {"status": "execution_failed", "reason": proc.stderr[:160]}
+    if proc.output_limit_exceeded:
         return {"status": "execution_failed", "reason": "output_limit_exceeded"}
     report = parse_forge_report(proc.stdout)
     test = harness_test(report) if report is not None else None

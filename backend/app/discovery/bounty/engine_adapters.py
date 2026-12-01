@@ -550,45 +550,37 @@ class PropertyEngine:
                 **common,
             )
         started = time.monotonic()
-        from app.discovery.process import MAX_SUBPROCESS_OUTPUT_BYTES, limit_child_resources
+        from app.discovery.process import MAX_SUBPROCESS_OUTPUT_BYTES, run_bounded_subprocess
 
         with tempfile.TemporaryDirectory(prefix=f"bugforge-{self.name}-") as tmp:
             root = Path(tmp)
             _layout(root, sources, source, self.spec)
-            try:
-                proc = subprocess.run(
-                    [binary, *self.spec.argv],
-                    cwd=root,
-                    capture_output=True,
-                    text=True,
-                    timeout=self.timeout,
-                    check=False,
-                    env=_safe_env(tmp),
-                    start_new_session=True,
-                    preexec_fn=limit_child_resources,
-                )
-            except subprocess.TimeoutExpired:
-                return EngineRun(
-                    self.name,
-                    "timeout",
-                    Outcome.TIMEOUT,
-                    PropertyVerdict.NOT_EVALUATED.value,
-                    f"{self.name} exceeded {self.timeout}s",
-                    **common,
-                )
-            except (OSError, subprocess.SubprocessError) as exc:
-                return EngineRun(
-                    self.name,
-                    "spawn_failed",
-                    Outcome.EXECUTION_FAILED,
-                    PropertyVerdict.NOT_EVALUATED.value,
-                    f"{self.name} did not start: {str(exc)[:160]}",
-                    **common,
-                )
-        if (
-            len((proc.stdout or "").encode("utf-8", "replace")) > MAX_SUBPROCESS_OUTPUT_BYTES
-            or len((proc.stderr or "").encode("utf-8", "replace")) > MAX_SUBPROCESS_OUTPUT_BYTES
-        ):
+            proc = run_bounded_subprocess(
+                [binary, *self.spec.argv],
+                cwd=root,
+                timeout=self.timeout,
+                env=_safe_env(tmp),
+                max_output_bytes=MAX_SUBPROCESS_OUTPUT_BYTES,
+            )
+        if proc.timed_out:
+            return EngineRun(
+                self.name,
+                "timeout",
+                Outcome.TIMEOUT,
+                PropertyVerdict.NOT_EVALUATED.value,
+                f"{self.name} exceeded {self.timeout}s",
+                **common,
+            )
+        if not proc.started:
+            return EngineRun(
+                self.name,
+                "spawn_failed",
+                Outcome.EXECUTION_FAILED,
+                PropertyVerdict.NOT_EVALUATED.value,
+                f"{self.name} did not start: {proc.stderr[:160]}",
+                **common,
+            )
+        if proc.output_limit_exceeded:
             return EngineRun(
                 self.name,
                 "completed",
@@ -604,7 +596,7 @@ class PropertyEngine:
             # No structured flag results: the engine failed (compile, crash, config).
             # Its output is kept as a tail; it is never guessed into a verdict.
             outcome = Outcome.EXECUTION_FAILED
-            reason = f"{self.name} exited {proc.returncode} without flag results"
+            reason = f"{self.name} exited {proc.return_code} without flag results"
         return EngineRun(
             self.name,
             "completed",
@@ -612,7 +604,7 @@ class PropertyEngine:
             verdict,
             reason,
             flags=tuple(sorted(flags.items())),
-            return_code=proc.returncode,
+            return_code=proc.return_code,
             duration_ms=int((time.monotonic() - started) * 1000),
             output_tail=_tail(_ANSI.sub("", output)),
             **common,

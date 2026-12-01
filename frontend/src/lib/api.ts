@@ -118,9 +118,13 @@ export const api = {
 
     get: (id: string) => request<Project>(`/api/v1/projects/${id}`),
 
-    create: (data: { name: string; description?: string; repository_path: string }) =>
+    create: (
+      data: { name: string; description?: string; repository_path: string },
+      operatorToken?: string,
+    ) =>
       request<Project>("/api/v1/projects", {
         method: "POST",
+        headers: operatorToken ? { "X-BugForge-Operator-Token": operatorToken } : {},
         body: JSON.stringify(data),
       }),
 

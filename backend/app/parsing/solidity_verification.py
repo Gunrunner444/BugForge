@@ -688,7 +688,7 @@ def _project_note(project_root: str) -> str:
 
 def _solc_runner(harness: str, command: tuple[str, ...] = ()) -> tuple[int, str, str]:
     from app.core.config import get_settings
-    from app.discovery.process import MAX_SUBPROCESS_OUTPUT_BYTES, limit_child_resources
+    from app.discovery.process import MAX_SUBPROCESS_OUTPUT_BYTES, run_bounded_subprocess
 
     if not get_settings().solidity_host_compiler:
         return 127, "", "host compiler execution is disabled"
@@ -707,24 +707,19 @@ def _solc_runner(harness: str, command: tuple[str, ...] = ()) -> tuple[int, str,
     with tempfile.TemporaryDirectory(prefix="bugforge-smt-") as directory:
         path = Path(directory) / "Harness.sol"
         path.write_text(harness, encoding="utf-8")
-        completed = subprocess.run(
+        res = run_bounded_subprocess(
             [binary, *flags, str(path)],
-            check=False,
-            capture_output=True,
-            text=True,
             timeout=SMT_TIMEOUT_SECONDS,
             env=_minimal_env(directory),
-            start_new_session=True,
-            preexec_fn=limit_child_resources,
+            max_output_bytes=MAX_SUBPROCESS_OUTPUT_BYTES,
         )
-    stdout = completed.stdout or ""
-    stderr = completed.stderr or ""
-    if (
-        len(stdout.encode("utf-8", "replace")) > MAX_SUBPROCESS_OUTPUT_BYTES
-        or len(stderr.encode("utf-8", "replace")) > MAX_SUBPROCESS_OUTPUT_BYTES
-    ):
+    if res.timed_out:
+        return 124, res.stdout, res.stderr or "solc timed out"
+    if not res.started:
+        return 127, "", res.stderr or "solc did not start"
+    if res.output_limit_exceeded:
         return 1, "", "solc output exceeded the captured output limit"
-    return completed.returncode, stdout, stderr
+    return res.return_code if res.return_code is not None else 1, res.stdout, res.stderr
 
 
 def _forge_runner(harness: str, project_root: str = "") -> tuple[int, str, str]:
@@ -734,7 +729,7 @@ def _forge_runner(harness: str, project_root: str = "") -> tuple[int, str, str]:
     ``project_root``; a harness that needs them is not encoded.
     """
     from app.core.config import get_settings
-    from app.discovery.process import MAX_SUBPROCESS_OUTPUT_BYTES, limit_child_resources
+    from app.discovery.process import MAX_SUBPROCESS_OUTPUT_BYTES, run_bounded_subprocess
 
     if not get_settings().bounty_stateful_execution:
         return 127, "", "local stateful execution is disabled"
@@ -760,7 +755,7 @@ def _forge_runner(harness: str, project_root: str = "") -> tuple[int, str, str]:
         test_dir = root / "test"
         test_dir.mkdir()
         (test_dir / "BugforgeReplay.t.sol").write_text(harness, encoding="utf-8")
-        completed = subprocess.run(
+        res = run_bounded_subprocess(
             [
                 binary,
                 "test",
@@ -770,22 +765,18 @@ def _forge_runner(harness: str, project_root: str = "") -> tuple[int, str, str]:
                 "--root",
                 str(root),
             ],
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=FORGE_TIMEOUT_SECONDS,
             cwd=root,
+            timeout=FORGE_TIMEOUT_SECONDS,
             env=_minimal_env(directory),
-            start_new_session=True,
-            preexec_fn=limit_child_resources,
+            max_output_bytes=MAX_SUBPROCESS_OUTPUT_BYTES,
         )
-    stdout = completed.stdout or ""
-    stderr = (completed.stderr or "").strip()
-    if (
-        len(stdout.encode("utf-8", "replace")) > MAX_SUBPROCESS_OUTPUT_BYTES
-        or len(stderr.encode("utf-8", "replace")) > MAX_SUBPROCESS_OUTPUT_BYTES
-    ):
+    if res.timed_out:
+        return 124, res.stdout, res.stderr or "forge timed out"
+    if not res.started:
+        return 127, "", res.stderr or "forge did not start"
+    if res.output_limit_exceeded:
         return 1, "", "forge output exceeded the captured output limit"
+    stderr = res.stderr.strip()
     note = _project_note(project_root)
     stderr = f"{stderr}\n{note}".strip()
-    return completed.returncode, stdout, stderr
+    return res.return_code if res.return_code is not None else 1, res.stdout, stderr

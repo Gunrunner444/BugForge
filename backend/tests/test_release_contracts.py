@@ -117,5 +117,20 @@ def test_ci_workflows_and_compose_parse_as_valid_yaml():
     for path in workflows:
         doc = yaml.safe_load(path.read_text(encoding="utf-8"))
         assert isinstance(doc, dict) and "jobs" in doc
+    backend_ci = yaml.safe_load((root / ".github" / "workflows" / "backend.yml").read_text("utf-8"))
+    assert "runtime-fixture" in backend_ci["jobs"]
+    rt_steps = backend_ci["jobs"]["runtime-fixture"]["steps"]
+    assert any(
+        (step.get("env") or {}).get("BUGFORGE_REQUIRE_RUNTIME_FIXTURE") == "1" for step in rt_steps
+    )
     compose = yaml.safe_load((root / "docker-compose.yml").read_text(encoding="utf-8"))
     assert isinstance(compose, dict) and "services" in compose
+
+
+def test_alembic_current_head_is_exact_release_revision():
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+
+    backend = Path(__file__).resolve().parents[1]
+    script = ScriptDirectory.from_config(Config(str(backend / "alembic.ini")))
+    assert script.get_current_head() == "029"

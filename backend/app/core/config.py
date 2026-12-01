@@ -174,9 +174,6 @@ class Settings(BaseSettings):
     allow_runtime_grammar_download: bool = False
     # Optional pre-populated offline cache root for tree-sitter-language-pack.
     treesitter_cache_dir: str = ""
-    # Grace window (seconds) before startup recovery marks in-flight BackgroundTasks
-    # rows as interrupted/failed. Protects active jobs on sibling workers when > 0.
-    background_job_recovery_grace_seconds: int = 300
     # Bounded project-analysis profile. Defaults match the original scan limits.
     solidity_project_max_files: int = 40
     solidity_project_max_bytes: int = 200_000

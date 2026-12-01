@@ -107,3 +107,58 @@ test("provider diagnostic keeps the per-request operator credential out of brows
   const stored = await page.evaluate(() => [localStorage, sessionStorage].map((store) => store.length));
   expect(stored).toEqual([0, 0]);
 });
+
+test("fresh-tab project creation prompts on 401 and succeeds with per-request operator token", async ({ page }) => {
+  const seenTokens: Array<string | undefined> = [];
+  await page.route("**/api/v1/projects", async (route) => {
+    if (route.request().method() !== "POST") {
+      return route.fulfill({ json: { items: [], total: 0, offset: 0, limit: 50 } });
+    }
+    const token = route.request().headers()["x-bugforge-operator-token"];
+    seenTokens.push(token);
+    if (token !== "synthetic-operator") {
+      return route.fulfill({ status: 401, json: { detail: "Invalid or missing local operator token" } });
+    }
+    return route.fulfill({
+      status: 201,
+      json: {
+        id: "proj-123",
+        name: "Fixture Repo",
+        repository_path: "/tmp/fixture-repo",
+        description: null,
+        created_at: "2026-12-01T00:00:00Z",
+        updated_at: "2026-12-01T00:00:00Z",
+      },
+    });
+  });
+  await page.route("**/api/v1/projects/proj-123**", (route) =>
+    route.fulfill({
+      json: {
+        id: "proj-123",
+        name: "Fixture Repo",
+        repository_path: "/tmp/fixture-repo",
+        description: null,
+        created_at: "2026-12-01T00:00:00Z",
+        updated_at: "2026-12-01T00:00:00Z",
+      },
+    }),
+  );
+
+  await page.goto("/projects/new");
+  await page.getByLabel("Project name").fill("Fixture Repo");
+  await page.getByLabel("Repository path").fill("/tmp/fixture-repo");
+  await page.getByRole("button", { name: "Create Project" }).click();
+
+  await expect(page.getByRole("main").getByRole("alert")).toContainText(
+    "Operator authentication required (HTTP 401)",
+  );
+  expect(seenTokens).toEqual([undefined]);
+
+  await page.getByLabel("Operator token").fill("synthetic-operator");
+  await page.getByRole("button", { name: "Create Project" }).click();
+
+  await expect(page).toHaveURL(/\/projects\/proj-123$/);
+  expect(seenTokens).toEqual([undefined, "synthetic-operator"]);
+  const stored = await page.evaluate(() => [localStorage, sessionStorage].map((store) => store.length));
+  expect(stored).toEqual([0, 0]);
+});
