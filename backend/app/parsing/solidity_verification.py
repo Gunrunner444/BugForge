@@ -276,6 +276,17 @@ def run_smt(
             bound=False,
         )
     if runner is None:
+        from app.core.config import get_settings
+
+        if not get_settings().solidity_host_compiler:
+            return _bound_result(
+                request,
+                generated,
+                "unavailable",
+                ("host compiler execution is disabled",),
+                tool="smt",
+                bound=False,
+            )
         if not shutil.which("solc"):
             return _bound_result(
                 request,
@@ -375,6 +386,17 @@ def run_forge(
         )
     discovered = project_root or foundry_root(specification.source_id)
     if runner is None:
+        from app.core.config import get_settings
+
+        if not get_settings().bounty_stateful_execution:
+            return _bound_result(
+                request,
+                generated,
+                "unavailable",
+                ("local stateful execution is disabled", _project_note(discovered)),
+                tool="forge",
+                bound=False,
+            )
         if not shutil.which("forge"):
             return _bound_result(
                 request,
@@ -665,6 +687,11 @@ def _project_note(project_root: str) -> str:
 
 
 def _solc_runner(harness: str, command: tuple[str, ...] = ()) -> tuple[int, str, str]:
+    from app.core.config import get_settings
+    from app.discovery.process import MAX_SUBPROCESS_OUTPUT_BYTES, limit_child_resources
+
+    if not get_settings().solidity_host_compiler:
+        return 127, "", "host compiler execution is disabled"
     binary = shutil.which("solc")
     if not binary:
         return 127, "", "solc is not installed"
@@ -687,8 +714,17 @@ def _solc_runner(harness: str, command: tuple[str, ...] = ()) -> tuple[int, str,
             text=True,
             timeout=SMT_TIMEOUT_SECONDS,
             env=_minimal_env(directory),
+            start_new_session=True,
+            preexec_fn=limit_child_resources,
         )
-    return completed.returncode, completed.stdout or "", completed.stderr or ""
+    stdout = completed.stdout or ""
+    stderr = completed.stderr or ""
+    if (
+        len(stdout.encode("utf-8", "replace")) > MAX_SUBPROCESS_OUTPUT_BYTES
+        or len(stderr.encode("utf-8", "replace")) > MAX_SUBPROCESS_OUTPUT_BYTES
+    ):
+        return 1, "", "solc output exceeded the captured output limit"
+    return completed.returncode, stdout, stderr
 
 
 def _forge_runner(harness: str, project_root: str = "") -> tuple[int, str, str]:
@@ -697,6 +733,11 @@ def _forge_runner(harness: str, project_root: str = "") -> tuple[int, str, str]:
     The analyzed tree is not modified. Imports are not pulled from
     ``project_root``; a harness that needs them is not encoded.
     """
+    from app.core.config import get_settings
+    from app.discovery.process import MAX_SUBPROCESS_OUTPUT_BYTES, limit_child_resources
+
+    if not get_settings().bounty_stateful_execution:
+        return 127, "", "local stateful execution is disabled"
     binary = shutil.which("forge")
     if not binary:
         return 127, "", "forge is not installed"
@@ -735,8 +776,16 @@ def _forge_runner(harness: str, project_root: str = "") -> tuple[int, str, str]:
             timeout=FORGE_TIMEOUT_SECONDS,
             cwd=root,
             env=_minimal_env(directory),
+            start_new_session=True,
+            preexec_fn=limit_child_resources,
         )
-    note = _project_note(project_root)
+    stdout = completed.stdout or ""
     stderr = (completed.stderr or "").strip()
+    if (
+        len(stdout.encode("utf-8", "replace")) > MAX_SUBPROCESS_OUTPUT_BYTES
+        or len(stderr.encode("utf-8", "replace")) > MAX_SUBPROCESS_OUTPUT_BYTES
+    ):
+        return 1, "", "forge output exceeded the captured output limit"
+    note = _project_note(project_root)
     stderr = f"{stderr}\n{note}".strip()
-    return completed.returncode, completed.stdout or "", stderr
+    return completed.returncode, stdout, stderr

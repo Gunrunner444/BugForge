@@ -19,12 +19,17 @@ logger = logging.getLogger(__name__)
 _LOCK = threading.Lock()
 _LANGUAGES: dict[str, object] = {}
 _UNAVAILABLE: set[str] = set()
+_UNAVAILABLE_REASONS: dict[str, str] = {}
+_CONFIGURED_CACHE_DIR: str | None = None
 
-# Tested pair (see tests/test_semantic/test_parser_deps.py):
+# Tested pair (see tests/test_semantic/test_phase11_dataflow.py and
+# tests/test_semantic/test_offline_grammar_policy.py):
 #   tree-sitter==0.26.0
-#   tree-sitter-language-pack==1.20.0
-# Official BugForge languages are bundled in the pack. Analysis must not fetch
-# additional grammars over the network while walking an untrusted repository.
+#   tree-sitter-language-pack==1.28.0
+# Because tree-sitter-language-pack 1.28.x downloads compiled shared libraries
+# on demand when a grammar is absent from the local cache, BugForge checks
+# ``downloaded_languages()`` first and refuses runtime network downloads unless
+# ``ALLOW_RUNTIME_GRAMMAR_DOWNLOAD=true`` is explicitly configured.
 TS_LANGUAGE_IDS: dict[str, str] = {
     "python": "python",
     "javascript": "javascript",
@@ -63,7 +68,7 @@ MAX_WALK_NODES = 40_000
 MAX_NESTING = 256
 
 TESTED_TREE_SITTER = "0.26.0"
-TESTED_LANGUAGE_PACK = "1.20.0"
+TESTED_LANGUAGE_PACK = "1.28.0"
 
 
 @dataclass(frozen=True)
@@ -104,7 +109,7 @@ def native_parser_status(language_id: str) -> NativeParserStatus:
             language_id=language_id,
             available=False,
             ts_language=ts_id,
-            reason="native parser unavailable",
+            reason=_UNAVAILABLE_REASONS.get(ts_id, "native parser unavailable"),
         )
     return NativeParserStatus(
         language_id=language_id,
@@ -116,12 +121,16 @@ def native_parser_status(language_id: str) -> NativeParserStatus:
 
 def reset_treesitter_cache() -> None:
     """Test helper. Does not download grammars."""
+    global _CONFIGURED_CACHE_DIR
     with _LOCK:
         _LANGUAGES.clear()
         _UNAVAILABLE.clear()
+        _UNAVAILABLE_REASONS.clear()
+        _CONFIGURED_CACHE_DIR = None
 
 
 def _language(ts_id: str) -> object | None:
+    global _CONFIGURED_CACHE_DIR
     with _LOCK:
         if ts_id in _UNAVAILABLE:
             return None
@@ -129,12 +138,35 @@ def _language(ts_id: str) -> object | None:
         if cached is not None:
             return cached
         try:
-            from tree_sitter_language_pack import get_language
+            import tree_sitter_language_pack as tslp
 
-            lang = get_language(ts_id)
+            configured_dir = settings.treesitter_cache_dir.strip()
+            if configured_dir and configured_dir != _CONFIGURED_CACHE_DIR:
+                configure_fn = getattr(tslp, "configure", None)
+                pack_config_cls = getattr(tslp, "PackConfig", None)
+                if callable(configure_fn) and pack_config_cls is not None:
+                    configure_fn(pack_config_cls(cache_dir=configured_dir))
+                    _CONFIGURED_CACHE_DIR = configured_dir
+
+            downloaded_fn = getattr(tslp, "downloaded_languages", None)
+            if callable(downloaded_fn) and not settings.allow_runtime_grammar_download:
+                local_grammars = set(downloaded_fn())
+                if ts_id not in local_grammars:
+                    reason = "grammar not installed locally (runtime download disabled)"
+                    logger.warning(
+                        "Tree-sitter grammar %s unavailable: %s",
+                        ts_id,
+                        reason,
+                    )
+                    _UNAVAILABLE.add(ts_id)
+                    _UNAVAILABLE_REASONS[ts_id] = reason
+                    return None
+
+            lang = tslp.get_language(ts_id)
         except Exception as exc:  # pragma: no cover - environment-specific
             logger.warning("Tree-sitter grammar %s unavailable: %s", ts_id, exc)
             _UNAVAILABLE.add(ts_id)
+            _UNAVAILABLE_REASONS[ts_id] = "native parser unavailable"
             return None
         _LANGUAGES[ts_id] = lang
         return lang

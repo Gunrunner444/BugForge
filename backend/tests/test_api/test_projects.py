@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import pytest
 
+from tests.conftest import OPERATOR_HEADERS
+
 
 @pytest.fixture
 def sample_project_payload(tmp_path):
@@ -14,7 +16,9 @@ def sample_project_payload(tmp_path):
 
 class TestProjectCRUD:
     async def test_create_project(self, client, sample_project_payload) -> None:
-        response = await client.post("/api/v1/projects", json=sample_project_payload)
+        response = await client.post(
+            "/api/v1/projects", json=sample_project_payload, headers=OPERATOR_HEADERS
+        )
         assert response.status_code == 201
         data = response.json()
         assert data["name"] == "Test Project"
@@ -30,14 +34,16 @@ class TestProjectCRUD:
         assert "total" in data
 
     async def test_list_projects_with_entry(self, client, sample_project_payload) -> None:
-        await client.post("/api/v1/projects", json=sample_project_payload)
+        await client.post("/api/v1/projects", json=sample_project_payload, headers=OPERATOR_HEADERS)
         response = await client.get("/api/v1/projects")
         assert response.status_code == 200
         data = response.json()
         assert data["total"] >= 1
 
     async def test_get_project_by_id(self, client, sample_project_payload) -> None:
-        create_resp = await client.post("/api/v1/projects", json=sample_project_payload)
+        create_resp = await client.post(
+            "/api/v1/projects", json=sample_project_payload, headers=OPERATOR_HEADERS
+        )
         project_id = create_resp.json()["id"]
 
         response = await client.get(f"/api/v1/projects/{project_id}")
@@ -49,10 +55,14 @@ class TestProjectCRUD:
         assert response.status_code == 404
 
     async def test_delete_project(self, client, sample_project_payload) -> None:
-        create_resp = await client.post("/api/v1/projects", json=sample_project_payload)
+        create_resp = await client.post(
+            "/api/v1/projects", json=sample_project_payload, headers=OPERATOR_HEADERS
+        )
         project_id = create_resp.json()["id"]
 
-        delete_resp = await client.delete(f"/api/v1/projects/{project_id}")
+        delete_resp = await client.delete(
+            f"/api/v1/projects/{project_id}", headers=OPERATOR_HEADERS
+        )
         assert delete_resp.status_code == 204
 
         get_resp = await client.get(f"/api/v1/projects/{project_id}")
@@ -62,6 +72,7 @@ class TestProjectCRUD:
         response = await client.post(
             "/api/v1/projects",
             json={"name": "Bad", "repository_path": "/does/not/exist/12345"},
+            headers=OPERATOR_HEADERS,
         )
         assert response.status_code == 422
 
@@ -69,13 +80,13 @@ class TestProjectCRUD:
         response = await client.post(
             "/api/v1/projects",
             json={"name": "Bad", "repository_path": "relative/path"},
+            headers=OPERATOR_HEADERS,
         )
         assert response.status_code == 422
 
     async def test_create_project_missing_name(self, client, tmp_path) -> None:
         response = await client.post(
-            "/api/v1/projects",
-            json={"repository_path": str(tmp_path)},
+            "/api/v1/projects", json={"repository_path": str(tmp_path)}, headers=OPERATOR_HEADERS
         )
         assert response.status_code == 422
 
@@ -84,6 +95,7 @@ class TestProjectCRUD:
             await client.post(
                 "/api/v1/projects",
                 json={"name": f"Project {i}", "repository_path": str(tmp_path)},
+                headers=OPERATOR_HEADERS,
             )
         response = await client.get("/api/v1/projects?offset=0&limit=2")
         assert response.status_code == 200

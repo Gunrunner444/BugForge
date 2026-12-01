@@ -5,6 +5,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.conftest import OPERATOR_HEADERS
+
 
 def _build_sample_repo(tmp_path: Path) -> Path:
     (tmp_path / "src").mkdir()
@@ -43,11 +45,14 @@ class TestAnalysisEndpoints:
         create_resp = await client.post(
             "/api/v1/projects",
             json={"name": "Repo", "repository_path": str(repo_path)},
+            headers=OPERATOR_HEADERS,
         )
         assert create_resp.status_code == 201
         project_id = create_resp.json()["id"]
 
-        analysis_resp = await client.post(f"/api/v1/projects/{project_id}/analyze")
+        analysis_resp = await client.post(
+            f"/api/v1/projects/{project_id}/analyze", headers=OPERATOR_HEADERS
+        )
         assert analysis_resp.status_code == 202
         data = analysis_resp.json()
         assert "id" in data
@@ -58,9 +63,12 @@ class TestAnalysisEndpoints:
         create_resp = await client.post(
             "/api/v1/projects",
             json={"name": "Repo", "repository_path": str(repo_path)},
+            headers=OPERATOR_HEADERS,
         )
         project_id = create_resp.json()["id"]
-        analysis_resp = await client.post(f"/api/v1/projects/{project_id}/analyze")
+        analysis_resp = await client.post(
+            f"/api/v1/projects/{project_id}/analyze", headers=OPERATOR_HEADERS
+        )
         analysis_id = analysis_resp.json()["id"]
 
         get_resp = await client.get(f"/api/v1/analyses/{analysis_id}")
@@ -73,7 +81,8 @@ class TestAnalysisEndpoints:
 
     async def test_analyze_nonexistent_project(self, client) -> None:
         response = await client.post(
-            "/api/v1/projects/00000000-0000-0000-0000-000000000000/analyze"
+            "/api/v1/projects/00000000-0000-0000-0000-000000000000/analyze",
+            headers=OPERATOR_HEADERS,
         )
         assert response.status_code == 404
 
@@ -81,9 +90,10 @@ class TestAnalysisEndpoints:
         create_resp = await client.post(
             "/api/v1/projects",
             json={"name": "Repo", "repository_path": str(repo_path)},
+            headers=OPERATOR_HEADERS,
         )
         project_id = create_resp.json()["id"]
-        await client.post(f"/api/v1/projects/{project_id}/analyze")
+        await client.post(f"/api/v1/projects/{project_id}/analyze", headers=OPERATOR_HEADERS)
 
         list_resp = await client.get(f"/api/v1/projects/{project_id}/analyses")
         assert list_resp.status_code == 200

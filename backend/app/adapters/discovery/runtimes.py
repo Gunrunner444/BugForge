@@ -12,6 +12,7 @@ from app.adapters.discovery.external import (
     _executed,
     _proc_meta,
     _process_status,
+    host_discovery_tools_enabled,
 )
 from app.discovery.capabilities import EngineAvailability, EngineCapability
 from app.discovery.engine import AnalysisRequest
@@ -139,6 +140,8 @@ class NativeFuzzEngine(_RuntimeEngine):
         return frozenset({EngineCapability.FUZZING, EngineCapability.COVERAGE_FEEDBACK})
 
     def availability(self) -> EngineAvailability:
+        if not host_discovery_tools_enabled():
+            return EngineAvailability.UNAVAILABLE
         if tool_path("afl-fuzz") or tool_path("clang"):
             return EngineAvailability.AVAILABLE
         return EngineAvailability.UNAVAILABLE

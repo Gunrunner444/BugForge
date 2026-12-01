@@ -2138,6 +2138,8 @@ class StatefulExecutor:
             "assertion_id": base.spec.property_id if base.oracle.executable else "",
         }
         started = time.monotonic()
+        from app.discovery.process import MAX_SUBPROCESS_OUTPUT_BYTES, limit_child_resources
+
         with tempfile.TemporaryDirectory(prefix="bugforge-vfcs-") as tmp:
             root = Path(tmp)
             scaffold(root, sources, harness.source, config)
@@ -2151,6 +2153,8 @@ class StatefulExecutor:
                     timeout=self.timeout,
                     check=False,
                     env=env,
+                    start_new_session=True,
+                    preexec_fn=limit_child_resources,
                 )
             except subprocess.TimeoutExpired:
                 return base.done(
@@ -2170,6 +2174,28 @@ class StatefulExecutor:
                     harness=harness,
                     result=ExecutionResult(
                         "spawn_failed", "not_run", "not_run", "not_run", "not_run", **common
+                    ),
+                )
+            if (
+                len((build.stdout or "").encode("utf-8", "replace")) > MAX_SUBPROCESS_OUTPUT_BYTES
+                or len((build.stderr or "").encode("utf-8", "replace"))
+                > MAX_SUBPROCESS_OUTPUT_BYTES
+            ):
+                return base.done(
+                    Outcome.EXECUTION_FAILED,
+                    "forge build output exceeded the captured output limit",
+                    "output_limit_exceeded",
+                    harness=harness,
+                    result=ExecutionResult(
+                        "completed",
+                        "failed",
+                        "not_run",
+                        "not_run",
+                        "not_run",
+                        return_code=build.returncode,
+                        failure_reason="output_limit_exceeded",
+                        duration_ms=int((time.monotonic() - started) * 1000),
+                        **common,
                     ),
                 )
             if build.returncode != 0:
@@ -2201,6 +2227,8 @@ class StatefulExecutor:
                     timeout=self.timeout,
                     check=False,
                     env=env,
+                    start_new_session=True,
+                    preexec_fn=limit_child_resources,
                 )
             except subprocess.TimeoutExpired:
                 return base.done(
@@ -2222,6 +2250,27 @@ class StatefulExecutor:
                         "spawn_failed", "ok", "not_run", "not_run", "not_run", **common
                     ),
                 )
+        if (
+            len((proc.stdout or "").encode("utf-8", "replace")) > MAX_SUBPROCESS_OUTPUT_BYTES
+            or len((proc.stderr or "").encode("utf-8", "replace")) > MAX_SUBPROCESS_OUTPUT_BYTES
+        ):
+            return base.done(
+                Outcome.EXECUTION_FAILED,
+                "forge test output exceeded the captured output limit",
+                "output_limit_exceeded",
+                harness=harness,
+                result=ExecutionResult(
+                    "completed",
+                    "ok",
+                    "failed",
+                    "not_run",
+                    "not_run",
+                    return_code=proc.returncode,
+                    failure_reason="output_limit_exceeded",
+                    duration_ms=int((time.monotonic() - started) * 1000),
+                    **common,
+                ),
+            )
         duration = int((time.monotonic() - started) * 1000)
         return interpret(
             base,
@@ -2978,6 +3027,8 @@ def replay_bundle(
         }
     limit = timeout if timeout is not None else _timeout_setting()
     forge = tool_path("forge") or "forge"
+    from app.discovery.process import MAX_SUBPROCESS_OUTPUT_BYTES, limit_child_resources
+
     with tempfile.TemporaryDirectory(prefix="bugforge-replay-") as tmp:
         root = Path(tmp)
         materialize_bundle(bundle, blobs, root)
@@ -2991,11 +3042,18 @@ def replay_bundle(
                 timeout=limit,
                 check=False,
                 env=env,
+                start_new_session=True,
+                preexec_fn=limit_child_resources,
             )
         except subprocess.TimeoutExpired:
             return {"status": "timeout"}
         except (OSError, subprocess.SubprocessError) as exc:
             return {"status": "execution_failed", "reason": str(exc)[:160]}
+    if (
+        len((proc.stdout or "").encode("utf-8", "replace")) > MAX_SUBPROCESS_OUTPUT_BYTES
+        or len((proc.stderr or "").encode("utf-8", "replace")) > MAX_SUBPROCESS_OUTPUT_BYTES
+    ):
+        return {"status": "execution_failed", "reason": "output_limit_exceeded"}
     report = parse_forge_report(proc.stdout)
     test = harness_test(report) if report is not None else None
     if test is None:

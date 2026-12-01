@@ -32,6 +32,20 @@ async def lifespan(_app: FastAPI) -> AsyncGenerator[None, None]:
         ",".join(catalog.languages.available_ids()),
         ",".join(catalog.ai_providers.available_ids()),
     )
+    try:
+        from app.database import async_session_factory
+        from app.workers.recovery import recover_interrupted_jobs
+
+        async with asyncio.timeout(3):
+            async with async_session_factory() as recovery_session:
+                await recover_interrupted_jobs(
+                    recovery_session,
+                    stale_after_seconds=max(0, settings.background_job_recovery_grace_seconds),
+                )
+    except (OSError, SQLAlchemyError, TimeoutError):
+        logger.warning(
+            "Startup background-job recovery skipped because the database is unavailable"
+        )
     yield
     logger.info("BugForge API shutting down")
 

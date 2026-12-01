@@ -14,6 +14,7 @@ from app.analysis.python_analyzer import (
     MutableDefaultArgumentRule,
     UnreachableCodeRule,
 )
+from tests.conftest import OPERATOR_HEADERS
 
 
 def _findings(rule, code: str, tmp_path: Path) -> list[Finding]:
@@ -166,11 +167,14 @@ class TestFindings:
         proj_resp = await client.post(
             "/api/v1/projects",
             json={"name": "SA Project", "repository_path": str(repo)},
+            headers=OPERATOR_HEADERS,
         )
         assert proj_resp.status_code == 201
         project_id = proj_resp.json()["id"]
 
-        analysis_resp = await client.post(f"/api/v1/projects/{project_id}/analyze")
+        analysis_resp = await client.post(
+            f"/api/v1/projects/{project_id}/analyze", headers=OPERATOR_HEADERS
+        )
         assert analysis_resp.status_code == 202
         analysis_id = analysis_resp.json()["id"]
 

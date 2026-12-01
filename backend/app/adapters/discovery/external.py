@@ -13,11 +13,20 @@ from app.discovery.process import ProcessResult, run_command, tool_path, tool_ve
 from app.discovery.results import DynamicFinding, DynamicResult, unavailable_result
 
 
+def host_discovery_tools_enabled() -> bool:
+    """Explicit opt-in gate for host-subprocess external discovery/runtime adapters."""
+    from app.core.config import get_settings
+
+    return bool(get_settings().allow_host_discovery_tools)
+
+
 class ExternalDiscoveryEngine(DiscoveryEngine):
     binary: str = ""
     license_note: str = ""
 
     def availability(self) -> EngineAvailability:
+        if not host_discovery_tools_enabled():
+            return EngineAvailability.UNAVAILABLE
         if tool_path(self.binary):
             return EngineAvailability.AVAILABLE
         return EngineAvailability.UNAVAILABLE
@@ -26,6 +35,13 @@ class ExternalDiscoveryEngine(DiscoveryEngine):
         return tool_version(self.binary)
 
     def _unavailable(self, request: AnalysisRequest) -> DynamicResult:
+        if not host_discovery_tools_enabled():
+            return unavailable_result(
+                self.engine_id,
+                request.language,
+                request.target,
+                reason=f"{self.display_name} host execution is disabled by policy",
+            )
         return unavailable_result(
             self.engine_id,
             request.language,

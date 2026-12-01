@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from tests.conftest import OPERATOR_HEADERS
+
 
 def _build_sample_repo(tmp_path: Path) -> Path:
     (tmp_path / "tests").mkdir()
@@ -21,11 +23,14 @@ class TestTestRunAPI:
         proj_resp = await client.post(
             "/api/v1/projects",
             json={"name": "TR Project", "repository_path": str(repo)},
+            headers=OPERATOR_HEADERS,
         )
         assert proj_resp.status_code == 201
         project_id = proj_resp.json()["id"]
 
-        run_resp = await client.post(f"/api/v1/projects/{project_id}/tests/run")
+        run_resp = await client.post(
+            f"/api/v1/projects/{project_id}/tests/run", headers=OPERATOR_HEADERS
+        )
         assert run_resp.status_code == 202
         data = run_resp.json()
         assert "id" in data
@@ -37,9 +42,12 @@ class TestTestRunAPI:
         proj_resp = await client.post(
             "/api/v1/projects",
             json={"name": "TR Project 2", "repository_path": str(repo)},
+            headers=OPERATOR_HEADERS,
         )
         project_id = proj_resp.json()["id"]
-        run_resp = await client.post(f"/api/v1/projects/{project_id}/tests/run")
+        run_resp = await client.post(
+            f"/api/v1/projects/{project_id}/tests/run", headers=OPERATOR_HEADERS
+        )
         run_id = run_resp.json()["id"]
 
         get_resp = await client.get(f"/api/v1/test-runs/{run_id}")
@@ -51,9 +59,12 @@ class TestTestRunAPI:
         proj_resp = await client.post(
             "/api/v1/projects",
             json={"name": "TR Project 3", "repository_path": str(repo)},
+            headers=OPERATOR_HEADERS,
         )
         project_id = proj_resp.json()["id"]
-        run_resp = await client.post(f"/api/v1/projects/{project_id}/tests/run")
+        run_resp = await client.post(
+            f"/api/v1/projects/{project_id}/tests/run", headers=OPERATOR_HEADERS
+        )
         run_id = run_resp.json()["id"]
 
         results_resp = await client.get(f"/api/v1/test-runs/{run_id}/results")
@@ -67,9 +78,10 @@ class TestTestRunAPI:
         proj_resp = await client.post(
             "/api/v1/projects",
             json={"name": "TR Project 4", "repository_path": str(repo)},
+            headers=OPERATOR_HEADERS,
         )
         project_id = proj_resp.json()["id"]
-        await client.post(f"/api/v1/projects/{project_id}/tests/run")
+        await client.post(f"/api/v1/projects/{project_id}/tests/run", headers=OPERATOR_HEADERS)
 
         list_resp = await client.get(f"/api/v1/projects/{project_id}/test-runs")
         assert list_resp.status_code == 200
@@ -77,7 +89,10 @@ class TestTestRunAPI:
         assert data["total"] >= 1
 
     async def test_start_test_run_nonexistent_project(self, client) -> None:
-        resp = await client.post("/api/v1/projects/00000000-0000-0000-0000-000000000000/tests/run")
+        resp = await client.post(
+            "/api/v1/projects/00000000-0000-0000-0000-000000000000/tests/run",
+            headers=OPERATOR_HEADERS,
+        )
         assert resp.status_code == 404
 
     async def test_get_nonexistent_test_run(self, client) -> None:

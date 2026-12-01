@@ -36,7 +36,11 @@ def _engine(project_id: str) -> SecurityTestEngine:
     return engine
 
 
-@router.post("/sessions", response_model=TestingSessionResponse)
+@router.post(
+    "/sessions",
+    response_model=TestingSessionResponse,
+    dependencies=[Depends(require_operator)],
+)
 async def create_session(payload: CreateTestingSessionRequest) -> TestingSessionResponse:
     try:
         mode = TestingMode(payload.mode)
@@ -96,7 +100,11 @@ async def grant_approval(
     return engine.approvals.snapshot()
 
 
-@router.post("/sessions/{project_id}/authorize", response_model=AuthorizationResponse)
+@router.post(
+    "/sessions/{project_id}/authorize",
+    response_model=AuthorizationResponse,
+    dependencies=[Depends(require_operator)],
+)
 async def authorize(project_id: str, payload: AuthorizeRequest) -> AuthorizationResponse:
     engine = _engine(project_id)
     decision = engine.authorize(

@@ -12,6 +12,7 @@ from app.ai.provider import (
     StaticFindingEvidence,
     TestFailureEvidence,
 )
+from tests.conftest import OPERATOR_HEADERS
 
 # ---------------------------------------------------------------------------
 # MockLLMProvider
@@ -198,12 +199,16 @@ class TestDebuggingAPI:
     async def test_start_debugging_session_returns_202(self, client, tmp_path: Path) -> None:
         repo = _make_repo(tmp_path)
         proj = await client.post(
-            "/api/v1/projects", json={"name": "DBG", "repository_path": str(repo)}
+            "/api/v1/projects",
+            json={"name": "DBG", "repository_path": str(repo)},
+            headers=OPERATOR_HEADERS,
         )
         assert proj.status_code == 201
         project_id = proj.json()["id"]
 
-        resp = await client.post(f"/api/v1/projects/{project_id}/debug", json={})
+        resp = await client.post(
+            f"/api/v1/projects/{project_id}/debug", json={}, headers=OPERATOR_HEADERS
+        )
         assert resp.status_code == 202
         data = resp.json()
         assert "id" in data
@@ -212,11 +217,15 @@ class TestDebuggingAPI:
     async def test_get_debugging_session(self, client, tmp_path: Path) -> None:
         repo = _make_repo(tmp_path)
         proj = await client.post(
-            "/api/v1/projects", json={"name": "DBG2", "repository_path": str(repo)}
+            "/api/v1/projects",
+            json={"name": "DBG2", "repository_path": str(repo)},
+            headers=OPERATOR_HEADERS,
         )
         project_id = proj.json()["id"]
 
-        start = await client.post(f"/api/v1/projects/{project_id}/debug", json={})
+        start = await client.post(
+            f"/api/v1/projects/{project_id}/debug", json={}, headers=OPERATOR_HEADERS
+        )
         session_id = start.json()["id"]
 
         resp = await client.get(f"/api/v1/debugging/{session_id}")
@@ -228,11 +237,13 @@ class TestDebuggingAPI:
     async def test_list_debugging_sessions(self, client, tmp_path: Path) -> None:
         repo = _make_repo(tmp_path)
         proj = await client.post(
-            "/api/v1/projects", json={"name": "DBG3", "repository_path": str(repo)}
+            "/api/v1/projects",
+            json={"name": "DBG3", "repository_path": str(repo)},
+            headers=OPERATOR_HEADERS,
         )
         project_id = proj.json()["id"]
 
-        await client.post(f"/api/v1/projects/{project_id}/debug", json={})
+        await client.post(f"/api/v1/projects/{project_id}/debug", json={}, headers=OPERATOR_HEADERS)
 
         resp = await client.get(f"/api/v1/projects/{project_id}/debugging")
         assert resp.status_code == 200
@@ -241,7 +252,9 @@ class TestDebuggingAPI:
 
     async def test_start_session_nonexistent_project(self, client) -> None:
         resp = await client.post(
-            "/api/v1/projects/00000000-0000-0000-0000-000000000000/debug", json={}
+            "/api/v1/projects/00000000-0000-0000-0000-000000000000/debug",
+            json={},
+            headers=OPERATOR_HEADERS,
         )
         assert resp.status_code == 404
 
@@ -252,10 +265,14 @@ class TestDebuggingAPI:
     async def test_hypotheses_endpoint(self, client, tmp_path: Path) -> None:
         repo = _make_repo(tmp_path)
         proj = await client.post(
-            "/api/v1/projects", json={"name": "HYP", "repository_path": str(repo)}
+            "/api/v1/projects",
+            json={"name": "HYP", "repository_path": str(repo)},
+            headers=OPERATOR_HEADERS,
         )
         project_id = proj.json()["id"]
-        start = await client.post(f"/api/v1/projects/{project_id}/debug", json={})
+        start = await client.post(
+            f"/api/v1/projects/{project_id}/debug", json={}, headers=OPERATOR_HEADERS
+        )
         session_id = start.json()["id"]
 
         resp = await client.get(f"/api/v1/debugging/{session_id}/hypotheses")

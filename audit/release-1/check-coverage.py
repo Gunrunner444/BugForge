@@ -9,13 +9,13 @@ targets = {
     "app/security_testing/rate_limit.py": 0.90,
     "app/execution/__init__.py": 0.90,
     "app/execution/docker_executor.py": 0.85,
-    "app/domain/lifecycle_policy.py": 0.85,
-    "app/security_testing/scope_guard.py": 0.80,
-    "app/core/config.py": 0.80,
-    "app/execution/artifacts.py": 0.75,
-    "app/services/finding_lifecycle.py": 0.75,
-    "app/security_testing/shared_rate.py": 0.70,
-    "app/domain/trusted_evidence.py": 0.70,
+    "app/domain/lifecycle_policy.py": 0.90,
+    "app/security_testing/scope_guard.py": 0.90,
+    "app/core/config.py": 0.90,
+    "app/execution/artifacts.py": 0.90,
+    "app/services/finding_lifecycle.py": 0.90,
+    "app/security_testing/shared_rate.py": 0.90,
+    "app/domain/trusted_evidence.py": 0.90,
 }
 files = json.loads(Path(sys.argv[1]).read_text())["files"]
 for module, minimum in targets.items():

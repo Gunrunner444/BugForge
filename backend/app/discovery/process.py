@@ -45,6 +45,21 @@ _SENSITIVE_MARKERS = (
     "AUTH_SOCK",
 )
 
+MAX_SUBPROCESS_OUTPUT_BYTES = 2 * 1024 * 1024
+MAX_SUBPROCESS_FILE_BYTES = 64 * 1024 * 1024
+
+
+def limit_child_resources() -> None:
+    """Apply best-effort POSIX file-size bounds to optional local tool subprocesses."""
+    try:
+        import resource
+
+        resource.setrlimit(
+            resource.RLIMIT_FSIZE, (MAX_SUBPROCESS_FILE_BYTES, MAX_SUBPROCESS_FILE_BYTES)
+        )
+    except (ImportError, OSError, ValueError):
+        return
+
 
 @dataclass(frozen=True)
 class ProcessResult:
@@ -124,6 +139,8 @@ def run_command(
             text=True,
             timeout=timeout,
             env=_env() if env is None else env,
+            start_new_session=True,
+            preexec_fn=limit_child_resources,
         )
     except subprocess.TimeoutExpired as exc:
         stdout = (
@@ -153,12 +170,26 @@ def run_command(
             stderr=redact_text(str(exc)),
             available=True,
         )
+    stdout_raw = completed.stdout or ""
+    stderr_raw = completed.stderr or ""
+    if (
+        len(stdout_raw.encode("utf-8", "replace")) > MAX_SUBPROCESS_OUTPUT_BYTES
+        or len(stderr_raw.encode("utf-8", "replace")) > MAX_SUBPROCESS_OUTPUT_BYTES
+    ):
+        return ProcessResult(
+            started=True,
+            timed_out=False,
+            return_code=None,
+            stdout="",
+            stderr="subprocess output exceeded the captured output limit",
+            available=True,
+        )
     return ProcessResult(
         started=True,
         timed_out=False,
         return_code=completed.returncode,
-        stdout=redact_text(completed.stdout),
-        stderr=redact_text(completed.stderr),
+        stdout=redact_text(stdout_raw),
+        stderr=redact_text(stderr_raw),
         available=True,
     )
 

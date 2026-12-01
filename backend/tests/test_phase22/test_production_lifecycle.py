@@ -108,11 +108,15 @@ async def test_api_scan_collector_and_operator_transition(client, engine, tmp_pa
     _write(tmp_path, "app.py", 'eval(request.args.get("q"))\n')
     created = await client.post(
         "/api/v1/projects",
+        headers=OPERATOR_HEADERS,
         json={"name": "phase22", "repository_path": str(tmp_path)},
     )
     assert created.status_code == 201
     project_id = created.json()["id"]
-    scanned = await client.post(f"/api/v1/security/projects/{project_id}/analyze")
+    scanned = await client.post(
+        f"/api/v1/security/projects/{project_id}/analyze",
+        headers=OPERATOR_HEADERS,
+    )
     assert scanned.status_code == 200
     body = scanned.json()
     assert body["total"] >= 1

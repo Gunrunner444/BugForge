@@ -161,8 +161,22 @@ class Settings(BaseSettings):
     bounty_campaign_database_url: str = Field(default="", repr=False)
     # Bounded local stateful execution of VFCS harnesses with an installed fuzzer
     # (forge/echidna/medusa). Offline, no RPC, ffi disabled, never a fork or live chain.
-    bounty_stateful_execution: bool = True
+    # Disabled by default; operators must opt in explicitly before running host binaries.
+    bounty_stateful_execution: bool = False
     bounty_stateful_timeout_seconds: int = 120
+    # Opt-in gate for host-subprocess external discovery/runtime adapters (slither,
+    # forge, echidna, medusa, halmos, wake, go, cargo, clang). Disabled by default
+    # because these adapters run host binaries in the target repository directory.
+    allow_host_discovery_tools: bool = False
+    # Tree-sitter grammar offline policy (WP-E). tree-sitter-language-pack 1.28.x
+    # downloads compiled shared libraries on demand if a grammar is missing locally.
+    # Runtime downloads are disabled by default so analysis never accesses the network.
+    allow_runtime_grammar_download: bool = False
+    # Optional pre-populated offline cache root for tree-sitter-language-pack.
+    treesitter_cache_dir: str = ""
+    # Grace window (seconds) before startup recovery marks in-flight BackgroundTasks
+    # rows as interrupted/failed. Protects active jobs on sibling workers when > 0.
+    background_job_recovery_grace_seconds: int = 300
     # Bounded project-analysis profile. Defaults match the original scan limits.
     solidity_project_max_files: int = 40
     solidity_project_max_bytes: int = 200_000

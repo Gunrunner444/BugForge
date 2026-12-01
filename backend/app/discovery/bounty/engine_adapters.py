@@ -550,6 +550,8 @@ class PropertyEngine:
                 **common,
             )
         started = time.monotonic()
+        from app.discovery.process import MAX_SUBPROCESS_OUTPUT_BYTES, limit_child_resources
+
         with tempfile.TemporaryDirectory(prefix=f"bugforge-{self.name}-") as tmp:
             root = Path(tmp)
             _layout(root, sources, source, self.spec)
@@ -562,6 +564,8 @@ class PropertyEngine:
                     timeout=self.timeout,
                     check=False,
                     env=_safe_env(tmp),
+                    start_new_session=True,
+                    preexec_fn=limit_child_resources,
                 )
             except subprocess.TimeoutExpired:
                 return EngineRun(
@@ -581,6 +585,18 @@ class PropertyEngine:
                     f"{self.name} did not start: {str(exc)[:160]}",
                     **common,
                 )
+        if (
+            len((proc.stdout or "").encode("utf-8", "replace")) > MAX_SUBPROCESS_OUTPUT_BYTES
+            or len((proc.stderr or "").encode("utf-8", "replace")) > MAX_SUBPROCESS_OUTPUT_BYTES
+        ):
+            return EngineRun(
+                self.name,
+                "completed",
+                Outcome.EXECUTION_FAILED,
+                PropertyVerdict.NOT_EVALUATED.value,
+                f"{self.name} output exceeded the captured output limit",
+                **common,
+            )
         output = proc.stdout + "\n" + proc.stderr
         flags = self.spec.parse(output)
         outcome, verdict, reason = verdict_from_flags(flags)

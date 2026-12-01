@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from tests.conftest import OPERATOR_HEADERS
+
 
 class TestValidator:
     def test_valid_test_passes(self) -> None:
@@ -126,12 +128,16 @@ class TestTestGenerationAPI:
     async def test_start_test_generation_returns_202(self, client, tmp_path: Path) -> None:
         repo = _make_repo(tmp_path)
         proj = await client.post(
-            "/api/v1/projects", json={"name": "TG", "repository_path": str(repo)}
+            "/api/v1/projects",
+            json={"name": "TG", "repository_path": str(repo)},
+            headers=OPERATOR_HEADERS,
         )
         assert proj.status_code == 201
         project_id = proj.json()["id"]
 
-        resp = await client.post(f"/api/v1/projects/{project_id}/test-generation", json={})
+        resp = await client.post(
+            f"/api/v1/projects/{project_id}/test-generation", json={}, headers=OPERATOR_HEADERS
+        )
         assert resp.status_code == 202
         data = resp.json()
         assert "id" in data
@@ -140,10 +146,14 @@ class TestTestGenerationAPI:
     async def test_get_test_generation_session(self, client, tmp_path: Path) -> None:
         repo = _make_repo(tmp_path)
         proj = await client.post(
-            "/api/v1/projects", json={"name": "TG2", "repository_path": str(repo)}
+            "/api/v1/projects",
+            json={"name": "TG2", "repository_path": str(repo)},
+            headers=OPERATOR_HEADERS,
         )
         project_id = proj.json()["id"]
-        start = await client.post(f"/api/v1/projects/{project_id}/test-generation", json={})
+        start = await client.post(
+            f"/api/v1/projects/{project_id}/test-generation", json={}, headers=OPERATOR_HEADERS
+        )
         session_id = start.json()["id"]
 
         resp = await client.get(f"/api/v1/test-generation/{session_id}")
@@ -153,10 +163,14 @@ class TestTestGenerationAPI:
     async def test_list_generated_tests(self, client, tmp_path: Path) -> None:
         repo = _make_repo(tmp_path)
         proj = await client.post(
-            "/api/v1/projects", json={"name": "TG3", "repository_path": str(repo)}
+            "/api/v1/projects",
+            json={"name": "TG3", "repository_path": str(repo)},
+            headers=OPERATOR_HEADERS,
         )
         project_id = proj.json()["id"]
-        start = await client.post(f"/api/v1/projects/{project_id}/test-generation", json={})
+        start = await client.post(
+            f"/api/v1/projects/{project_id}/test-generation", json={}, headers=OPERATOR_HEADERS
+        )
         session_id = start.json()["id"]
 
         resp = await client.get(f"/api/v1/test-generation/{session_id}/tests")
@@ -167,6 +181,7 @@ class TestTestGenerationAPI:
         resp = await client.post(
             "/api/v1/projects/00000000-0000-0000-0000-000000000000/test-generation",
             json={},
+            headers=OPERATOR_HEADERS,
         )
         assert resp.status_code == 404
 

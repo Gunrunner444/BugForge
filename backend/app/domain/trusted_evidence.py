@@ -268,4 +268,16 @@ def _without_trust_markers(item: Evidence) -> Evidence:
     }:
         dropped.add("observed_target")
     metadata = {key: value for key, value in item.metadata.items() if key not in dropped}
-    return replace(item, metadata=metadata)
+    if type(item) is Evidence:
+        return replace(item, metadata=metadata)
+    return Evidence(
+        kind=item.kind,
+        source=item.source,
+        summary=item.summary,
+        details=item.details,
+        artifact_path=item.artifact_path,
+        metadata=metadata,
+        collected_at=item.collected_at,
+        provenance=item.provenance,
+        id=item.id,
+    )

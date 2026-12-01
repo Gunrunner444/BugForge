@@ -322,6 +322,13 @@ def test_direct_subprocess_wrappers_strip_host_secrets_and_harden_forge(
         "app.parsing.solidity_verification.shutil.which", lambda _: "/usr/bin/forge"
     )
     monkeypatch.setattr("app.parsing.solidity_verification.subprocess.run", fake_run)
+    # Disabled by default: refuses host execution without invoking subprocess.run.
+    code_off, _, err_off = _forge_runner("contract BugforgeReplay {}")
+    assert code_off == 127 and "disabled" in err_off and not captured
+
+    from app.core.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "bounty_stateful_execution", True)
     code, _, _ = _forge_runner("contract BugforgeReplay {}")
     assert code == 0
     assert "--offline" in captured["cmd"]
@@ -329,6 +336,82 @@ def test_direct_subprocess_wrappers_strip_host_secrets_and_harden_forge(
     assert "offline = true" in str(captured["toml"])
     assert "fs_permissions = []" in str(captured["toml"])
     assert "AI_API_KEY" not in captured["env"]
+
+
+def test_wp_a_host_execution_defaults_disabled_and_output_bounded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.adapters.discovery.external import (
+        EchidnaEngine,
+        FoundryEngine,
+        HalmosEngine,
+        MedusaEngine,
+        SlitherEngine,
+        WakeEngine,
+    )
+    from app.adapters.discovery.runtimes import (
+        CargoTestEngine,
+        GoTestEngine,
+        NativeFuzzEngine,
+        SanitizerEngine,
+    )
+    from app.core.config import Settings
+    from app.discovery.capabilities import EngineAvailability
+    from app.discovery.engine import AnalysisRequest
+    from app.discovery.process import MAX_SUBPROCESS_OUTPUT_BYTES, run_command
+    from app.parsing.solidity_verification import _solc_runner
+
+    # Secure defaults must disable all host subprocess execution paths.
+    fresh = Settings(_env_file=None)
+    assert fresh.solidity_host_compiler is False
+    assert fresh.bounty_stateful_execution is False
+    assert fresh.allow_host_discovery_tools is False
+
+    # Even if every binary is on PATH, host discovery/runtime engines refuse execution by default.
+    monkeypatch.setattr("app.adapters.discovery.external.tool_path", lambda _name: "/usr/bin/true")
+    monkeypatch.setattr("app.adapters.discovery.runtimes.tool_path", lambda _name: "/usr/bin/true")
+    for engine in (
+        SlitherEngine(),
+        FoundryEngine(),
+        EchidnaEngine(),
+        MedusaEngine(),
+        HalmosEngine(),
+        WakeEngine(),
+        GoTestEngine(),
+        CargoTestEngine(),
+        NativeFuzzEngine(),
+        SanitizerEngine(),
+    ):
+        assert engine.availability() is EngineAvailability.UNAVAILABLE, engine.engine_id
+
+    # _solc_runner fails closed by default even when solc exists on PATH.
+    monkeypatch.setattr("app.parsing.solidity_verification.shutil.which", lambda _: "/usr/bin/solc")
+    code, _, err = _solc_runner("contract C {}")
+    assert code == 127 and "disabled" in err
+
+    # DockerTestExecutor rejects allow_network=True unless explicitly enabled by server settings.
+    src = tmp_path / "src"
+    src.mkdir()
+    with pytest.raises(ValueError, match="network access is disabled"):
+        DockerTestExecutor("python:3.12-slim")._build_docker_args(
+            ExecutionConfig(["true"], str(src), allow_network=True), "bugforge-net-deny"
+        )
+
+    # discovery.process.run_command fails closed when subprocess output exceeds 2 MiB.
+    monkeypatch.setattr("app.discovery.process.tool_path", lambda _name: "/usr/bin/true")
+    monkeypatch.setattr(
+        "app.discovery.process.subprocess.run",
+        lambda *_a, **_k: subprocess.CompletedProcess(
+            ["true"], 0, stdout="x" * (MAX_SUBPROCESS_OUTPUT_BYTES + 1), stderr=""
+        ),
+    )
+    overflow = run_command(["true"], cwd=tmp_path)
+    assert overflow.return_code is None
+    assert "output limit" in overflow.stderr
+
+    # Passive AnalysisRequest on a disabled FoundryEngine returns UNAVAILABLE without spawning.
+    res = FoundryEngine().start_campaign(AnalysisRequest(tmp_path, "solidity", target="Vault"))
+    assert not res.executed and res.status.value == "unavailable"
 
 
 def test_executor_factory_and_property_engine_fail_closed(

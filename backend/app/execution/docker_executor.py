@@ -228,6 +228,15 @@ class DockerTestExecutor(TestExecutor):
                 or "\x00" in value
             ):
                 raise ValueError("Sandbox environment variable names and values must be valid")
+        if config.allow_network:
+            from app.core.config import get_settings
+
+            current_settings = get_settings()
+            if not (
+                current_settings.safety_allow_sandbox_network
+                or current_settings.security_agent_fork_enabled
+            ):
+                raise ValueError("Sandbox network access is disabled by policy")
         args = [
             "docker",
             "run",
