@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+import secrets
 from functools import lru_cache
 
-from pydantic import field_validator
+from pydantic import Field, ValidationInfo, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy.engine import make_url
+from sqlalchemy.exc import ArgumentError
 
+_EXAMPLE_DB_PASSWORDS = {"", "bugforge_dev", "postgres", "password", "changeme"}
 _UNSAFE_DEFAULT_KEY = "change_me_in_production_please"
 
 # Valid AI provider identifiers. Lookups go through the plugin catalog;
@@ -25,6 +29,7 @@ class Settings(BaseSettings):
         env_file=".env",
         env_file_encoding="utf-8",
         case_sensitive=False,
+        hide_input_in_errors=True,
     )
 
     # Application
@@ -34,11 +39,17 @@ class Settings(BaseSettings):
     debug: bool = False
     log_level: str = "INFO"
 
+    # Compose shares .env with the backend and frontend.
+    postgres_password: str | None = Field(default=None, repr=False, exclude=True)
+    next_public_api_url: str | None = Field(default=None, exclude=True)
+
     # Database
-    database_url: str = "postgresql+asyncpg://bugforge:bugforge_dev@localhost:5432/bugforge"
+    database_url: str = Field(
+        default="postgresql+asyncpg://bugforge:bugforge_dev@localhost:5432/bugforge", repr=False
+    )
 
     # Security — must be overridden in production
-    secret_key: str = _UNSAFE_DEFAULT_KEY
+    secret_key: str = Field(default=_UNSAFE_DEFAULT_KEY, repr=False)
 
     # CORS
     cors_origins: list[str] = ["http://localhost:3000", "http://localhost:3001"]
@@ -62,7 +73,7 @@ class Settings(BaseSettings):
     ai_provider: str = "mock"
     ai_model: str = "gpt-4o-mini"
     # API key comes from environment only — never commit a real key
-    ai_api_key: str = ""
+    ai_api_key: str = Field(default="", repr=False)
     # Base URL override: for Ollama use http://localhost:11434/v1
     ai_base_url: str = ""
     ai_max_context_chars: int = 32_000
@@ -86,18 +97,18 @@ class Settings(BaseSettings):
     language_analyzers: str = ""
 
     # GitHub Integration — credentials come from environment only, never committed
-    github_token: str = ""
+    github_token: str = Field(default="", repr=False)
     github_app_id: str = ""
-    github_app_private_key: str = ""
+    github_app_private_key: str = Field(default="", repr=False)
 
     # HackerOne Hacker API — never expose these to the frontend
     hackerone_api_username: str = ""
-    hackerone_api_token: str = ""
+    hackerone_api_token: str = Field(default="", repr=False)
     hackerone_api_base_url: str = "https://api.hackerone.com/v1"
 
     # Local operator authorization for HackerOne approval / live-testing gates.
     # Never persist these values in the database.
-    bugforge_operator_token: str = ""
+    bugforge_operator_token: str = Field(default="", repr=False)
     bugforge_operator_identity: str = ""
 
     # HackerOne program-data freshness before live submission (hours).
@@ -147,11 +158,22 @@ class Settings(BaseSettings):
     # Bounty campaigns (Phase 51/52). Empty means the application database_url.
     # Campaign state is persisted there through the Phase 49 SqlStore; there is no
     # in-memory production fallback.
-    bounty_campaign_database_url: str = ""
+    bounty_campaign_database_url: str = Field(default="", repr=False)
     # Bounded local stateful execution of VFCS harnesses with an installed fuzzer
     # (forge/echidna/medusa). Offline, no RPC, ffi disabled, never a fork or live chain.
-    bounty_stateful_execution: bool = True
+    # Disabled by default; operators must opt in explicitly before running host binaries.
+    bounty_stateful_execution: bool = False
     bounty_stateful_timeout_seconds: int = 120
+    # Opt-in gate for host-subprocess external discovery/runtime adapters (slither,
+    # forge, echidna, medusa, halmos, wake, go, cargo, clang). Disabled by default
+    # because these adapters run host binaries in the target repository directory.
+    allow_host_discovery_tools: bool = False
+    # Tree-sitter grammar offline policy (WP-E). tree-sitter-language-pack 1.28.x
+    # downloads compiled shared libraries on demand if a grammar is missing locally.
+    # Runtime downloads are disabled by default so analysis never accesses the network.
+    allow_runtime_grammar_download: bool = False
+    # Optional pre-populated offline cache root for tree-sitter-language-pack.
+    treesitter_cache_dir: str = ""
     # Bounded project-analysis profile. Defaults match the original scan limits.
     solidity_project_max_files: int = 40
     solidity_project_max_bytes: int = 200_000
@@ -228,18 +250,60 @@ class Settings(BaseSettings):
             raise ValueError(f"log_level must be one of {valid}")
         return v
 
+    @field_validator("environment")
+    @classmethod
+    def normalize_environment(cls, value: str) -> str:
+        return value.strip().lower()
+
     @field_validator("secret_key")
     @classmethod
-    def validate_secret_key(cls, v: str, info: object) -> str:
-        env = getattr(getattr(info, "data", {}), "get", lambda k, d=None: d)(
-            "environment", "development"
-        )
-        if v == _UNSAFE_DEFAULT_KEY and env == "production":
+    def validate_secret_key(cls, value: str, info: ValidationInfo) -> str:
+        if info.data.get("environment") == "development" and (
+            not value.strip() or value.strip().casefold() == _UNSAFE_DEFAULT_KEY
+        ):
+            # The public example must never authenticate a stored observation.
+            # Operators that need durable signatures configure a stable random key.
+            return secrets.token_hex(32)
+        if info.data.get("environment") != "development":
+            if (
+                len(value.strip()) < 32
+                or len(set(value.strip())) == 1
+                or value.strip().casefold() == _UNSAFE_DEFAULT_KEY
+            ):
+                raise ValueError(
+                    "Set SECRET_KEY to a generated random value of at least 32 characters."
+                )
+        return value
+
+    @field_validator("postgres_password")
+    @classmethod
+    def validate_compose_password(cls, value: str | None, info: ValidationInfo) -> str | None:
+        if (
+            info.data.get("environment") != "development"
+            and value is not None
+            and value.strip().casefold() in _EXAMPLE_DB_PASSWORDS
+        ):
+            raise ValueError("Set POSTGRES_PASSWORD to a dedicated database password.")
+        return value
+
+    @field_validator("database_url", "bounty_campaign_database_url")
+    @classmethod
+    def validate_database_credentials(cls, value: str, info: ValidationInfo) -> str:
+        if info.data.get("environment") == "development":
+            return value
+        if info.field_name == "bounty_campaign_database_url" and not value:
+            return value  # Inherits the validated application database.
+        try:
+            url = make_url(value)
+        except ArgumentError:
+            raise ValueError("Set a valid DATABASE_URL.") from None
+        if url.get_backend_name() == "postgresql" and (
+            not url.password or url.password.strip().casefold() in _EXAMPLE_DB_PASSWORDS
+        ):
             raise ValueError(
-                "SECRET_KEY must be set to a secure random value in production. "
-                'Generate one with: python -c "import secrets; print(secrets.token_hex(32))"'
+                "Configure a dedicated PostgreSQL password in the database URL (DATABASE_URL or BOUNTY_CAMPAIGN_DATABASE_URL)."
             )
-        return v
+        return value
 
     @field_validator("discovery_mode")
     @classmethod

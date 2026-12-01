@@ -64,17 +64,18 @@ def test_burp_xml_ingest_and_no_auto_replay(tmp_path: Path) -> None:
     assert len(items) == 1
     engine = SecurityTestEngine.lab(allow_active_testing=False)
     # Replay must not proceed without authorization.
+    import asyncio
+
     import pytest
 
-    with pytest.raises((AuthorizationDeniedError, Exception)):
-        import asyncio
+    from app.security_testing.errors import ApprovalRequiredError
 
-        asyncio.get_event_loop()
-        # replay is async; deny via authorize directly
-        decision = engine.authorize(
-            items[0].url, method=items[0].method, tool="burp_replay", active=True
-        )
-        assert decision.allowed is False
+    decision = engine.authorize(
+        items[0].url, method=items[0].method, tool="burp_replay", active=True
+    )
+    assert decision.allowed is False
+    with pytest.raises((ApprovalRequiredError, AuthorizationDeniedError)):
+        asyncio.run(adapter.replay(items[0], engine=engine))
 
 
 def test_zap_alert_ingest_is_not_a_finding() -> None:

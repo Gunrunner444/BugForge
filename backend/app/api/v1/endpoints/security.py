@@ -85,6 +85,7 @@ async def list_security_findings(
 @router.post(
     "/projects/{project_id}/analyze",
     response_model=PaginatedSecurityFindingsResponse,
+    dependencies=[Depends(require_operator)],
 )
 async def run_project_security_analysis(
     project_id: UUID,

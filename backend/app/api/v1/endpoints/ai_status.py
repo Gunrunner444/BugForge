@@ -9,11 +9,12 @@ from __future__ import annotations
 import logging
 import time
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Header
 
 from app.ai.factory import check_ai_health
 from app.core.config import settings
 from app.schemas.discovery import AIStatusResponse, AITestRequest, AITestResponse
+from app.security_testing.operator_auth import OPERATOR_HEADER, OperatorAuthenticator
 
 router = APIRouter(prefix="/ai", tags=["AI"])
 logger = logging.getLogger(__name__)
@@ -47,16 +48,18 @@ async def get_ai_status() -> AIStatusResponse:
         reachable=health.reachable,
         configured=health.configured,
         model_available=health.model_available,
-        error=health.error,
+        error="Provider health check failed" if health.error else None,
         capabilities=health.capabilities,
         thinking_enabled=settings.ai_thinking_enabled,
         language_analyzers=analyzers,
-        security_analysis_status="available",
+        security_analysis_status="available" if analyzers else "unavailable",
     )
 
 
 @router.post("/test", response_model=AITestResponse)
-async def test_ai_provider(request: AITestRequest) -> AITestResponse:
+async def test_ai_provider(
+    request: AITestRequest, operator_token: str | None = Header(default=None, alias=OPERATOR_HEADER)
+) -> AITestResponse:
     """Send a simple test prompt to the configured AI provider.
 
     The prompt must be 500 characters or fewer.
@@ -64,7 +67,8 @@ async def test_ai_provider(request: AITestRequest) -> AITestResponse:
     """
     from app.ai.factory import create_provider
 
-    provider = create_provider(settings)
+    if settings.ai_provider != "mock":
+        OperatorAuthenticator.from_env().authenticate(operator_token or "")
     system_prompt = "You are a helpful assistant. Reply concisely."
     # User content is not repository data so the prompt-injection fence is not required here,
     # but we still validate length to prevent abuse.
@@ -72,22 +76,23 @@ async def test_ai_provider(request: AITestRequest) -> AITestResponse:
 
     start = time.monotonic()
     try:
+        provider = create_provider(settings)
         resp = await provider.generate_structured(system_prompt, user_message)
         duration = time.monotonic() - start
         return AITestResponse(
             provider=resp.provider,
             model=resp.model,
-            response=resp.content[:1000] if resp.content else "",
+            response=resp.content[:1000] if resp.content and not resp.error else "",
             duration_seconds=round(duration, 3),
-            error=resp.error,
+            error="Provider test failed" if resp.error else None,
         )
-    except Exception as exc:
+    except Exception:
         duration = time.monotonic() - start
-        logger.warning("AI test call failed: %s", exc)
+        logger.warning("AI provider diagnostic failed")
         return AITestResponse(
             provider=settings.ai_provider,
             model=settings.ai_model,
             response="",
             duration_seconds=round(duration, 3),
-            error=str(exc),
+            error="Provider test failed",
         )

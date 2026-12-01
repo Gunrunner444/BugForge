@@ -27,6 +27,7 @@ from app.schemas.discovery import (
     RepositoryCandidatesListResponse,
     TriggerAnalysisRequest,
 )
+from app.security_testing.operator_auth import require_operator
 
 router = APIRouter(prefix="/repositories/discovered", tags=["Discovered Repositories"])
 logger = logging.getLogger(__name__)
@@ -95,6 +96,7 @@ async def get_candidate(
     "/{candidate_id}/analyze",
     response_model=AutonomousRunResponse,
     status_code=status.HTTP_202_ACCEPTED,
+    dependencies=[Depends(require_operator)],
 )
 async def trigger_analysis(
     candidate_id: UUID,

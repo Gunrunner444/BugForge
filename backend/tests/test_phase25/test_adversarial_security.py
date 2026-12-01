@@ -728,19 +728,16 @@ def test_password_crypto_secret_jwt_csrf(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_postgres_overlapping_lifecycle_writers() -> None:
-    url = os.environ.get(
-        "BUGFORGE_POSTGRES_TEST_URL",
-        "postgresql+asyncpg://bugforge:bugforge_dev@localhost:5432/bugforge_phase23",
-    )
+    url = os.environ.get("BUGFORGE_POSTGRES_TEST_URL", "")
     if not url.startswith("postgresql"):
         pytest.skip("PostgreSQL URL is required")
     engine = create_async_engine(url)
     try:
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
-    except Exception as exc:
+    except Exception:
         await engine.dispose()
-        pytest.skip(f"PostgreSQL is not available: {exc}")
+        raise
     factory = async_sessionmaker(engine, expire_on_commit=False)
     finding_id = None
     project_id = None

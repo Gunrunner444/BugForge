@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, String, Text
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base
@@ -15,16 +15,21 @@ if TYPE_CHECKING:
 
 class BugReproductionSession(Base):
     __tablename__ = "bug_reproduction_sessions"
+    __table_args__ = (
+        Index("ix_bug_repro_project_id", "project_id"),
+        Index("ix_bug_repro_debug_session_id", "debugging_session_id"),
+        Index("ix_bug_repro_hypothesis_id", "hypothesis_id"),
+    )
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     project_id: Mapped[UUID] = mapped_column(
-        ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True
+        ForeignKey("projects.id", ondelete="CASCADE"), nullable=False
     )
     debugging_session_id: Mapped[UUID | None] = mapped_column(
-        ForeignKey("debugging_sessions.id", ondelete="SET NULL"), nullable=True, index=True
+        ForeignKey("debugging_sessions.id", ondelete="SET NULL"), nullable=True
     )
     hypothesis_id: Mapped[UUID | None] = mapped_column(
-        ForeignKey("debugging_hypotheses.id", ondelete="SET NULL"), nullable=True, index=True
+        ForeignKey("debugging_hypotheses.id", ondelete="SET NULL"), nullable=True
     )
     generated_test_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("generated_tests.id", ondelete="SET NULL"), nullable=True
@@ -62,12 +67,12 @@ class BugReproductionSession(Base):
 
 class BugReproductionAttempt(Base):
     __tablename__ = "bug_reproduction_attempts"
+    __table_args__ = (Index("ix_bug_repro_attempts_session_id", "session_id"),)
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     session_id: Mapped[UUID] = mapped_column(
         ForeignKey("bug_reproduction_sessions.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
     attempt_number: Mapped[int] = mapped_column(Integer, nullable=False)
     command: Mapped[str | None] = mapped_column(Text, nullable=True)

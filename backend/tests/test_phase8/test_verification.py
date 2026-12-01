@@ -5,6 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 from uuid import uuid4
 
+from tests.conftest import OPERATOR_HEADERS
+
 # ── Helpers ──────────────────────────────────────────────────────────────────
 
 
@@ -333,7 +335,10 @@ class TestVerificationAPI:
     async def test_start_verification_nonexistent_candidate_404(self, client) -> None:
         session_id = uuid4()
         candidate_id = uuid4()
-        resp = await client.post(f"/api/v1/repair/{session_id}/candidates/{candidate_id}/verify")
+        resp = await client.post(
+            f"/api/v1/repair/{session_id}/candidates/{candidate_id}/verify",
+            headers=OPERATOR_HEADERS,
+        )
         assert resp.status_code == 404
 
     async def test_list_verifications_nonexistent_session_404(self, client) -> None:
@@ -345,12 +350,15 @@ class TestVerificationAPI:
         proj = await client.post(
             "/api/v1/projects",
             json={"name": "VerifyTest1", "repository_path": str(repo)},
+            headers=OPERATOR_HEADERS,
         )
         assert proj.status_code == 201
         project_id = proj.json()["id"]
 
         # Create a repair session with a candidate
-        repair_resp = await client.post(f"/api/v1/projects/{project_id}/repair", json={})
+        repair_resp = await client.post(
+            f"/api/v1/projects/{project_id}/repair", json={}, headers=OPERATOR_HEADERS
+        )
         assert repair_resp.status_code == 202
         session_id = repair_resp.json()["id"]
 
@@ -366,7 +374,8 @@ class TestVerificationAPI:
 
         # Start verification
         ver_resp = await client.post(
-            f"/api/v1/repair/{session_id}/candidates/{candidate_id}/verify"
+            f"/api/v1/repair/{session_id}/candidates/{candidate_id}/verify",
+            headers=OPERATOR_HEADERS,
         )
         assert ver_resp.status_code in (200, 202)
         data = ver_resp.json()
@@ -390,9 +399,12 @@ class TestVerificationAPI:
         proj = await client.post(
             "/api/v1/projects",
             json={"name": "VerifyIdempotent", "repository_path": str(repo)},
+            headers=OPERATOR_HEADERS,
         )
         project_id = proj.json()["id"]
-        repair_resp = await client.post(f"/api/v1/projects/{project_id}/repair", json={})
+        repair_resp = await client.post(
+            f"/api/v1/projects/{project_id}/repair", json={}, headers=OPERATOR_HEADERS
+        )
         session_id = repair_resp.json()["id"]
 
         cands_resp = await client.get(f"/api/v1/repair/{session_id}/candidates")
@@ -402,8 +414,14 @@ class TestVerificationAPI:
 
         candidate_id = candidates[0]["id"]
 
-        r1 = await client.post(f"/api/v1/repair/{session_id}/candidates/{candidate_id}/verify")
-        r2 = await client.post(f"/api/v1/repair/{session_id}/candidates/{candidate_id}/verify")
+        r1 = await client.post(
+            f"/api/v1/repair/{session_id}/candidates/{candidate_id}/verify",
+            headers=OPERATOR_HEADERS,
+        )
+        r2 = await client.post(
+            f"/api/v1/repair/{session_id}/candidates/{candidate_id}/verify",
+            headers=OPERATOR_HEADERS,
+        )
         assert r1.status_code in (200, 202)
         assert r2.status_code in (200, 202)
         assert r1.json()["id"] == r2.json()["id"]

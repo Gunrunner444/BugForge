@@ -4,17 +4,25 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
+from tests.conftest import OPERATOR_HEADERS
+
 
 class TestRepairAPI:
     async def test_start_repair_returns_202(self, client, tmp_path: Path) -> None:
         repo = _make_repo(tmp_path)
         proj = await client.post(
-            "/api/v1/projects", json={"name": "Repair1", "repository_path": str(repo)}
+            "/api/v1/projects",
+            json={"name": "Repair1", "repository_path": str(repo)},
+            headers=OPERATOR_HEADERS,
         )
         assert proj.status_code == 201
         project_id = proj.json()["id"]
 
-        resp = await client.post(f"/api/v1/projects/{project_id}/repair", json={})
+        resp = await client.post(
+            f"/api/v1/projects/{project_id}/repair", json={}, headers=OPERATOR_HEADERS
+        )
         assert resp.status_code == 202
         data = resp.json()
         assert "id" in data
@@ -24,10 +32,14 @@ class TestRepairAPI:
     async def test_get_repair_session(self, client, tmp_path: Path) -> None:
         repo = _make_repo(tmp_path)
         proj = await client.post(
-            "/api/v1/projects", json={"name": "Repair2", "repository_path": str(repo)}
+            "/api/v1/projects",
+            json={"name": "Repair2", "repository_path": str(repo)},
+            headers=OPERATOR_HEADERS,
         )
         project_id = proj.json()["id"]
-        start = await client.post(f"/api/v1/projects/{project_id}/repair", json={})
+        start = await client.post(
+            f"/api/v1/projects/{project_id}/repair", json={}, headers=OPERATOR_HEADERS
+        )
         session_id = start.json()["id"]
 
         resp = await client.get(f"/api/v1/repair/{session_id}")
@@ -39,10 +51,14 @@ class TestRepairAPI:
     async def test_list_candidates(self, client, tmp_path: Path) -> None:
         repo = _make_repo(tmp_path)
         proj = await client.post(
-            "/api/v1/projects", json={"name": "Repair3", "repository_path": str(repo)}
+            "/api/v1/projects",
+            json={"name": "Repair3", "repository_path": str(repo)},
+            headers=OPERATOR_HEADERS,
         )
         project_id = proj.json()["id"]
-        start = await client.post(f"/api/v1/projects/{project_id}/repair", json={})
+        start = await client.post(
+            f"/api/v1/projects/{project_id}/repair", json={}, headers=OPERATOR_HEADERS
+        )
         session_id = start.json()["id"]
 
         resp = await client.get(f"/api/v1/repair/{session_id}/candidates")
@@ -52,10 +68,14 @@ class TestRepairAPI:
     async def test_list_project_repair_sessions(self, client, tmp_path: Path) -> None:
         repo = _make_repo(tmp_path)
         proj = await client.post(
-            "/api/v1/projects", json={"name": "Repair4", "repository_path": str(repo)}
+            "/api/v1/projects",
+            json={"name": "Repair4", "repository_path": str(repo)},
+            headers=OPERATOR_HEADERS,
         )
         project_id = proj.json()["id"]
-        await client.post(f"/api/v1/projects/{project_id}/repair", json={})
+        await client.post(
+            f"/api/v1/projects/{project_id}/repair", json={}, headers=OPERATOR_HEADERS
+        )
 
         resp = await client.get(f"/api/v1/projects/{project_id}/repair")
         assert resp.status_code == 200
@@ -65,6 +85,7 @@ class TestRepairAPI:
         resp = await client.post(
             "/api/v1/projects/00000000-0000-0000-0000-000000000000/repair",
             json={},
+            headers=OPERATOR_HEADERS,
         )
         assert resp.status_code == 404
 
@@ -75,10 +96,14 @@ class TestRepairAPI:
     async def test_nonexistent_candidate_returns_404(self, client, tmp_path: Path) -> None:
         repo = _make_repo(tmp_path)
         proj = await client.post(
-            "/api/v1/projects", json={"name": "Repair5", "repository_path": str(repo)}
+            "/api/v1/projects",
+            json={"name": "Repair5", "repository_path": str(repo)},
+            headers=OPERATOR_HEADERS,
         )
         project_id = proj.json()["id"]
-        start = await client.post(f"/api/v1/projects/{project_id}/repair", json={})
+        start = await client.post(
+            f"/api/v1/projects/{project_id}/repair", json={}, headers=OPERATOR_HEADERS
+        )
         session_id = start.json()["id"]
 
         resp = await client.get(
@@ -89,12 +114,15 @@ class TestRepairAPI:
     async def test_max_candidates_parameter(self, client, tmp_path: Path) -> None:
         repo = _make_repo(tmp_path)
         proj = await client.post(
-            "/api/v1/projects", json={"name": "Repair6", "repository_path": str(repo)}
+            "/api/v1/projects",
+            json={"name": "Repair6", "repository_path": str(repo)},
+            headers=OPERATOR_HEADERS,
         )
         project_id = proj.json()["id"]
         resp = await client.post(
             f"/api/v1/projects/{project_id}/repair",
             json={"max_candidates": 2},
+            headers=OPERATOR_HEADERS,
         )
         assert resp.status_code == 202
 
@@ -485,17 +513,17 @@ class TestExecutorProductionGuard:
         except RuntimeError as exc:
             assert "Docker is required" in str(exc)
 
-    def test_development_falls_back_gracefully(self, monkeypatch) -> None:
+    def test_development_requires_sandbox(self, monkeypatch) -> None:
         import shutil
 
         from app.core.config import settings
-        from app.execution import ExecutorFactory, LocalTestExecutor
+        from app.execution import ExecutorFactory
 
         monkeypatch.setattr(shutil, "which", lambda _: None)
         monkeypatch.setattr(settings, "environment", "development")
 
-        executor = ExecutorFactory.create(prefer_docker=True)
-        assert isinstance(executor, LocalTestExecutor)
+        with pytest.raises(RuntimeError, match="Docker is required"):
+            ExecutorFactory.create(prefer_docker=True)
 
 
 def _make_repo(tmp_path: Path) -> Path:

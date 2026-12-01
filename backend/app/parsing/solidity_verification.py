@@ -10,6 +10,7 @@ token. Neither status verifies a finding.
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import subprocess
@@ -125,6 +126,15 @@ def tool_availability() -> dict[str, str]:
     }
 
 
+def _minimal_env(home: str | None = None) -> dict[str, str]:
+    env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "NO_COLOR": "1"}
+    if home is not None:
+        env["HOME"] = home
+        env["FOUNDRY_OFFLINE"] = "true"
+        env["FOUNDRY_FFI"] = "false"
+    return env
+
+
 def tool_version(name: str) -> str:
     binary = shutil.which(name)
     if not binary:
@@ -136,6 +146,7 @@ def tool_version(name: str) -> str:
             capture_output=True,
             text=True,
             timeout=10,
+            env=_minimal_env(),
         )
     except (OSError, subprocess.TimeoutExpired):
         return ""
@@ -265,6 +276,17 @@ def run_smt(
             bound=False,
         )
     if runner is None:
+        from app.core.config import get_settings
+
+        if not get_settings().solidity_host_compiler:
+            return _bound_result(
+                request,
+                generated,
+                "unavailable",
+                ("host compiler execution is disabled",),
+                tool="smt",
+                bound=False,
+            )
         if not shutil.which("solc"):
             return _bound_result(
                 request,
@@ -364,6 +386,17 @@ def run_forge(
         )
     discovered = project_root or foundry_root(specification.source_id)
     if runner is None:
+        from app.core.config import get_settings
+
+        if not get_settings().bounty_stateful_execution:
+            return _bound_result(
+                request,
+                generated,
+                "unavailable",
+                ("local stateful execution is disabled", _project_note(discovered)),
+                tool="forge",
+                bound=False,
+            )
         if not shutil.which("forge"):
             return _bound_result(
                 request,
@@ -654,6 +687,11 @@ def _project_note(project_root: str) -> str:
 
 
 def _solc_runner(harness: str, command: tuple[str, ...] = ()) -> tuple[int, str, str]:
+    from app.core.config import get_settings
+    from app.discovery.process import MAX_SUBPROCESS_OUTPUT_BYTES, run_bounded_subprocess
+
+    if not get_settings().solidity_host_compiler:
+        return 127, "", "host compiler execution is disabled"
     binary = shutil.which("solc")
     if not binary:
         return 127, "", "solc is not installed"
@@ -669,14 +707,19 @@ def _solc_runner(harness: str, command: tuple[str, ...] = ()) -> tuple[int, str,
     with tempfile.TemporaryDirectory(prefix="bugforge-smt-") as directory:
         path = Path(directory) / "Harness.sol"
         path.write_text(harness, encoding="utf-8")
-        completed = subprocess.run(
+        res = run_bounded_subprocess(
             [binary, *flags, str(path)],
-            check=False,
-            capture_output=True,
-            text=True,
             timeout=SMT_TIMEOUT_SECONDS,
+            env=_minimal_env(directory),
+            max_output_bytes=MAX_SUBPROCESS_OUTPUT_BYTES,
         )
-    return completed.returncode, completed.stdout or "", completed.stderr or ""
+    if res.timed_out:
+        return 124, res.stdout, res.stderr or "solc timed out"
+    if not res.started:
+        return 127, "", res.stderr or "solc did not start"
+    if res.output_limit_exceeded:
+        return 1, "", "solc output exceeded the captured output limit"
+    return res.return_code if res.return_code is not None else 1, res.stdout, res.stderr
 
 
 def _forge_runner(harness: str, project_root: str = "") -> tuple[int, str, str]:
@@ -685,28 +728,55 @@ def _forge_runner(harness: str, project_root: str = "") -> tuple[int, str, str]:
     The analyzed tree is not modified. Imports are not pulled from
     ``project_root``; a harness that needs them is not encoded.
     """
+    from app.core.config import get_settings
+    from app.discovery.process import MAX_SUBPROCESS_OUTPUT_BYTES, run_bounded_subprocess
+
+    if not get_settings().bounty_stateful_execution:
+        return 127, "", "local stateful execution is disabled"
     binary = shutil.which("forge")
     if not binary:
         return 127, "", "forge is not installed"
     with tempfile.TemporaryDirectory(prefix="bugforge-forge-") as directory:
         root = Path(directory)
         (root / "foundry.toml").write_text(
-            '[profile.default]\nsrc = "src"\ntest = "test"\nlibs = []\n',
+            "[profile.default]\n"
+            'src = "src"\n'
+            'test = "test"\n'
+            "libs = []\n"
+            "ffi = false\n"
+            "fs_permissions = []\n"
+            "auto_detect_solc = false\n"
+            "offline = true\n"
+            "no_storage_caching = true\n"
+            "rpc_endpoints = {}\n",
             encoding="utf-8",
         )
         (root / "src").mkdir()
         test_dir = root / "test"
         test_dir.mkdir()
         (test_dir / "BugforgeReplay.t.sol").write_text(harness, encoding="utf-8")
-        completed = subprocess.run(
-            [binary, "test", "--match-contract", "BugforgeReplay", "--root", str(root)],
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=FORGE_TIMEOUT_SECONDS,
+        res = run_bounded_subprocess(
+            [
+                binary,
+                "test",
+                "--offline",
+                "--match-contract",
+                "BugforgeReplay",
+                "--root",
+                str(root),
+            ],
             cwd=root,
+            timeout=FORGE_TIMEOUT_SECONDS,
+            env=_minimal_env(directory),
+            max_output_bytes=MAX_SUBPROCESS_OUTPUT_BYTES,
         )
+    if res.timed_out:
+        return 124, res.stdout, res.stderr or "forge timed out"
+    if not res.started:
+        return 127, "", res.stderr or "forge did not start"
+    if res.output_limit_exceeded:
+        return 1, "", "forge output exceeded the captured output limit"
+    stderr = res.stderr.strip()
     note = _project_note(project_root)
-    stderr = (completed.stderr or "").strip()
     stderr = f"{stderr}\n{note}".strip()
-    return completed.returncode, completed.stdout or "", stderr
+    return res.return_code if res.return_code is not None else 1, res.stdout, stderr

@@ -35,6 +35,8 @@ target_metadata = Base.metadata
 
 
 def get_url() -> str:
+    if "database_url" in config.attributes:
+        return str(config.attributes["database_url"])
     env_url = os.environ.get("DATABASE_URL")
     if env_url:
         return env_url

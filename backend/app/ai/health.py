@@ -55,33 +55,30 @@ async def probe_openai_compatible(
         if api_key:
             headers["Authorization"] = f"Bearer {api_key}"
 
-        async with httpx.AsyncClient(timeout=10.0) as client:
+        async with httpx.AsyncClient(timeout=10.0, follow_redirects=False) as client:
             models_url = base_url.rstrip("/").removesuffix("/chat/completions") + "/models"
             resp = await client.get(models_url, headers=headers)
-            if resp.status_code in {200, 401, 403}:
-                reachable = True
-                if resp.status_code == 200:
-                    data = resp.json()
-                    model_ids: list[str] = []
-                    for entry in data.get("data", []):
-                        if isinstance(entry, dict):
-                            mid = entry.get("id") or entry.get("name") or ""
-                            model_ids.append(str(mid))
-                    model_available = any(
-                        mid == model or mid.startswith(model) or model.startswith(mid.split(":")[0])
-                        for mid in model_ids
-                    )
-                    if model_available is False and not model_ids:
-                        model_available = None
-            else:
-                reachable = True
+            reachable = True
+            if resp.status_code != 200:
                 error = f"unexpected_status:{resp.status_code}"
+            else:
+                entries = resp.json()["data"]
+                if not isinstance(entries, list):
+                    raise ValueError("invalid model list")
+                model_ids = {
+                    item.get("id") or item.get("name") for item in entries if isinstance(item, dict)
+                }
+                model_ids = {mid for mid in model_ids if isinstance(mid, str) and mid.strip()}
+                if model_ids:
+                    model_available = model in model_ids or (
+                        is_local and ":" not in model and f"{model}:latest" in model_ids
+                    )
     except httpx.ConnectError:
-        error = f"connection_refused:{base_url}"
+        error = "connection_refused"
     except httpx.TimeoutException:
-        error = f"timeout:{base_url}"
-    except Exception as exc:
-        error = f"error:{exc}"
+        error = "timeout"
+    except (ValueError, KeyError, TypeError, httpx.HTTPError):
+        error = "invalid_provider_response"
 
     return AIHealthStatus(
         provider=provider,
@@ -91,5 +88,5 @@ async def probe_openai_compatible(
         configured=configured,
         model_available=model_available,
         error=error,
-        capabilities=default_capabilities() if reachable else None,
+        capabilities=default_capabilities() if reachable and not error else None,
     )

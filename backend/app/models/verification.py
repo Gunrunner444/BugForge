@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, String, Text
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base
@@ -24,12 +24,12 @@ class PatchVerification(Base):
     """
 
     __tablename__ = "patch_verifications"
+    __table_args__ = (Index("ix_patch_verifications_candidate_id", "candidate_id"),)
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     candidate_id: Mapped[UUID] = mapped_column(
         ForeignKey("patch_candidates.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
         unique=True,  # one verification record per candidate
     )
     session_id: Mapped[UUID] = mapped_column(

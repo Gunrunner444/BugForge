@@ -116,41 +116,37 @@ def test_process_states_are_distinct(tmp_path: Path, monkeypatch: pytest.MonkeyP
         False, False, None, "", "bugforge-missing-tool is not installed", False
     )
 
+    from app.discovery.process import BoundedProcessResult
+
     monkeypatch.setattr("app.discovery.process.tool_path", lambda _name: "/usr/bin/true")
 
-    def explode(*_args: object, **_kwargs: object) -> object:
-        raise OSError("exec format error")
-
-    monkeypatch.setattr("app.discovery.process.subprocess.run", explode)
+    monkeypatch.setattr(
+        "app.discovery.process.run_bounded_subprocess",
+        lambda *_a, **_k: BoundedProcessResult(False, False, False, None, "", "exec format error"),
+    )
     failed = run_command(["true"], cwd=tmp_path)
     assert failed.available is True
     assert failed.started is False
     assert failed.timed_out is False
 
-    class _Done:
-        returncode = 0
-        stdout = "ok"
-        stderr = ""
-
-    monkeypatch.setattr("app.discovery.process.subprocess.run", lambda *_a, **_k: _Done())
+    monkeypatch.setattr(
+        "app.discovery.process.run_bounded_subprocess",
+        lambda *_a, **_k: BoundedProcessResult(True, False, False, 0, "ok", ""),
+    )
     ok = run_command(["true"], cwd=tmp_path)
     assert ok.started is True and ok.return_code == 0 and ok.timed_out is False
 
-    class _Bad:
-        returncode = 2
-        stdout = "nope"
-        stderr = ""
-
-    monkeypatch.setattr("app.discovery.process.subprocess.run", lambda *_a, **_k: _Bad())
+    monkeypatch.setattr(
+        "app.discovery.process.run_bounded_subprocess",
+        lambda *_a, **_k: BoundedProcessResult(True, False, False, 2, "nope", ""),
+    )
     nonzero = run_command(["true"], cwd=tmp_path)
     assert nonzero.started is True and nonzero.return_code == 2
 
-    def timeout(*_args: object, **_kwargs: object) -> object:
-        import subprocess
-
-        raise subprocess.TimeoutExpired(cmd=["true"], timeout=1)
-
-    monkeypatch.setattr("app.discovery.process.subprocess.run", timeout)
+    monkeypatch.setattr(
+        "app.discovery.process.run_bounded_subprocess",
+        lambda *_a, **_k: BoundedProcessResult(True, True, False, None, "", "timed out"),
+    )
     timed = run_command(["true"], cwd=tmp_path)
     assert timed.started is True and timed.timed_out is True and timed.return_code is None
 

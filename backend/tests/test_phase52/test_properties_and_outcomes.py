@@ -278,7 +278,8 @@ def test_identity_mismatches_fail_closed_before_anything_runs() -> None:
     assert executor.runs == 0  # nothing reached forge
 
 
-def test_unavailable_tools_stay_unavailable() -> None:
+def test_unavailable_tools_stay_unavailable(monkeypatch: object) -> None:
+    monkeypatch.setattr("app.discovery.bounty.stateful.execution_enabled", lambda: True)  # type: ignore[attr-defined]
     sources = {"Acct.sol": VULNERABLE_INIT}
     executor = StatefulExecutor(tools=ToolStatus("unavailable", "available"))
     missing = executor.execute(init_sequence(), model_of(sources), sources)

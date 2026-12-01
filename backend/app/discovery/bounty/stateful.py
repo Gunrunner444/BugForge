@@ -202,7 +202,12 @@ def _version(binary: str) -> str:
         return ""
     try:
         proc = subprocess.run(
-            [path, "--version"], capture_output=True, text=True, timeout=20, check=False
+            [path, "--version"],
+            capture_output=True,
+            text=True,
+            timeout=20,
+            check=False,
+            env={"PATH": os.environ.get("PATH", "/usr/bin:/bin")},
         )
     except (OSError, subprocess.SubprocessError):
         return ""
@@ -243,7 +248,11 @@ def sha256_text(text: str) -> str:
 
 
 def _tail(text: str, limit: int = MAX_TAIL) -> str:
-    return text[-limit:] if text else ""
+    if not text:
+        return ""
+    from app.security_testing.secrets import redact_text
+
+    return redact_text(text)[-limit:]
 
 
 # ---- sequence identity ------------------------------------------------------------------------
@@ -2133,21 +2142,24 @@ class StatefulExecutor:
             "assertion_id": base.spec.property_id if base.oracle.executable else "",
         }
         started = time.monotonic()
+        from app.discovery.process import (
+            MAX_SUBPROCESS_OUTPUT_BYTES,
+            run_bounded_json_subprocess,
+            run_bounded_subprocess,
+        )
+
         with tempfile.TemporaryDirectory(prefix="bugforge-vfcs-") as tmp:
             root = Path(tmp)
             scaffold(root, sources, harness.source, config)
             env = _safe_env(tmp)
-            try:
-                build = subprocess.run(
-                    [forge, *BUILD_ARGV[1:]],
-                    cwd=root,
-                    capture_output=True,
-                    text=True,
-                    timeout=self.timeout,
-                    check=False,
-                    env=env,
-                )
-            except subprocess.TimeoutExpired:
+            build = run_bounded_subprocess(
+                [forge, *BUILD_ARGV[1:]],
+                cwd=root,
+                timeout=self.timeout,
+                env=env,
+                max_output_bytes=MAX_SUBPROCESS_OUTPUT_BYTES,
+            )
+            if build.timed_out:
                 return base.done(
                     Outcome.TIMEOUT,
                     f"forge build exceeded {self.timeout}s",
@@ -2157,17 +2169,35 @@ class StatefulExecutor:
                         "timeout", "not_run", "not_run", "not_run", "not_run", **common
                     ),
                 )
-            except (OSError, subprocess.SubprocessError) as exc:
+            if not build.started:
                 return base.done(
                     Outcome.EXECUTION_FAILED,
-                    f"forge did not start: {str(exc)[:160]}",
+                    f"forge did not start: {build.stderr[:160]}",
                     "spawn_failed",
                     harness=harness,
                     result=ExecutionResult(
                         "spawn_failed", "not_run", "not_run", "not_run", "not_run", **common
                     ),
                 )
-            if build.returncode != 0:
+            if build.output_limit_exceeded:
+                return base.done(
+                    Outcome.EXECUTION_FAILED,
+                    "forge build output exceeded the captured output limit",
+                    "output_limit_exceeded",
+                    harness=harness,
+                    result=ExecutionResult(
+                        "completed",
+                        "failed",
+                        "not_run",
+                        "not_run",
+                        "not_run",
+                        return_code=build.return_code,
+                        failure_reason="output_limit_exceeded",
+                        duration_ms=int((time.monotonic() - started) * 1000),
+                        **common,
+                    ),
+                )
+            if build.return_code != 0:
                 return base.done(
                     Outcome.COMPILE_FAILED,
                     "the harness did not compile against this exact source set",
@@ -2179,7 +2209,7 @@ class StatefulExecutor:
                         "not_run",
                         "not_run",
                         "not_run",
-                        return_code=build.returncode,
+                        return_code=build.return_code,
                         failure_reason="compilation failed",
                         stdout_tail=_tail(build.stdout),
                         stderr_tail=_tail(build.stderr),
@@ -2187,17 +2217,14 @@ class StatefulExecutor:
                         **common,
                     ),
                 )
-            try:
-                proc = subprocess.run(
-                    [forge, *TEST_ARGV[1:]],
-                    cwd=root,
-                    capture_output=True,
-                    text=True,
-                    timeout=self.timeout,
-                    check=False,
-                    env=env,
-                )
-            except subprocess.TimeoutExpired:
+            proc, report = run_bounded_json_subprocess(
+                [forge, *TEST_ARGV[1:]],
+                cwd=root,
+                timeout=self.timeout,
+                env=env,
+                max_output_bytes=MAX_SUBPROCESS_OUTPUT_BYTES,
+            )
+            if proc.timed_out:
                 return base.done(
                     Outcome.TIMEOUT,
                     f"forge test exceeded {self.timeout}s",
@@ -2207,25 +2234,44 @@ class StatefulExecutor:
                         "timeout", "ok", "not_run", "not_run", "not_run", **common
                     ),
                 )
-            except (OSError, subprocess.SubprocessError) as exc:
+            if not proc.started:
                 return base.done(
                     Outcome.EXECUTION_FAILED,
-                    f"forge test did not start: {str(exc)[:160]}",
+                    f"forge test did not start: {proc.stderr[:160]}",
                     "spawn_failed",
                     harness=harness,
                     result=ExecutionResult(
                         "spawn_failed", "ok", "not_run", "not_run", "not_run", **common
                     ),
                 )
+        if proc.output_limit_exceeded:
+            return base.done(
+                Outcome.EXECUTION_FAILED,
+                "forge test output exceeded the captured output limit",
+                "output_limit_exceeded",
+                harness=harness,
+                result=ExecutionResult(
+                    "completed",
+                    "ok",
+                    "failed",
+                    "not_run",
+                    "not_run",
+                    return_code=proc.return_code,
+                    failure_reason="output_limit_exceeded",
+                    duration_ms=int((time.monotonic() - started) * 1000),
+                    **common,
+                ),
+            )
         duration = int((time.monotonic() - started) * 1000)
         return interpret(
             base,
             harness,
-            proc.returncode,
+            proc.return_code if proc.return_code is not None else 1,
             proc.stdout,
             proc.stderr,
             duration_ms=duration,
             common=common,
+            report=report,
         )
 
 
@@ -2293,12 +2339,15 @@ def interpret(
     *,
     duration_ms: int = 0,
     common: Mapping[str, Any] | None = None,
+    report: Mapping[str, Any] | None = None,
 ) -> StatefulObservation:
     """Interpret one ``forge test --json`` run structurally. Pure; testable without forge."""
+    from app.security_testing.secrets import redact_text
+
     common = dict(common or {"pipeline": harness.pipeline, "harness_hash": harness.harness_hash})
     count = len(base.sequence.calls)
-    report = parse_forge_report(stdout)
-    test = harness_test(report) if report is not None else None
+    parsed_report = report if report is not None else parse_forge_report(stdout)
+    test = harness_test(parsed_report) if parsed_report is not None else None
 
     def failed(reason: str, code: str, test_status: str) -> StatefulObservation:
         return base.done(
@@ -2327,7 +2376,7 @@ def interpret(
     events = decode_events(test)
     observation, deployed, done = observation_from_events(events, count)
     if status != "Success":
-        reason = str(test.get("reason") or "the harness test failed")[:200]
+        reason = redact_text(str(test.get("reason") or "the harness test failed"))[:200]
         if not deployed:
             reason = f"the target could not be deployed locally: {reason}"
         return failed(reason, "harness_failed", "failed")
@@ -2973,25 +3022,25 @@ def replay_bundle(
         }
     limit = timeout if timeout is not None else _timeout_setting()
     forge = tool_path("forge") or "forge"
+    from app.discovery.process import MAX_SUBPROCESS_OUTPUT_BYTES, run_bounded_json_subprocess
+
     with tempfile.TemporaryDirectory(prefix="bugforge-replay-") as tmp:
         root = Path(tmp)
         materialize_bundle(bundle, blobs, root)
         env = _safe_env(tmp)
-        try:
-            proc = subprocess.run(
-                [forge, *TEST_ARGV[1:]],
-                cwd=root,
-                capture_output=True,
-                text=True,
-                timeout=limit,
-                check=False,
-                env=env,
-            )
-        except subprocess.TimeoutExpired:
-            return {"status": "timeout"}
-        except (OSError, subprocess.SubprocessError) as exc:
-            return {"status": "execution_failed", "reason": str(exc)[:160]}
-    report = parse_forge_report(proc.stdout)
+        proc, report = run_bounded_json_subprocess(
+            [forge, *TEST_ARGV[1:]],
+            cwd=root,
+            timeout=limit,
+            env=env,
+            max_output_bytes=MAX_SUBPROCESS_OUTPUT_BYTES,
+        )
+    if proc.timed_out:
+        return {"status": "timeout"}
+    if not proc.started:
+        return {"status": "execution_failed", "reason": proc.stderr[:160]}
+    if proc.output_limit_exceeded:
+        return {"status": "execution_failed", "reason": "output_limit_exceeded"}
     test = harness_test(report) if report is not None else None
     if test is None:
         return {"status": "execution_failed", "reason": "no structured result"}

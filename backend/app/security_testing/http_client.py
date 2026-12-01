@@ -27,10 +27,13 @@ from urllib.parse import urljoin, urlparse
 
 import httpx
 
+from app.database import engine as http_budget_engine
 from app.domain.http import HttpBodyMeta, HttpExchange, HttpHeader
+from app.security_testing.approvals import ApprovalKind
 from app.security_testing.errors import AuthorizationDeniedError, SafetyLimitExceededError
 from app.security_testing.failures import ToolExecutionResult, ToolExecutionState
 from app.security_testing.secrets import redact_exchange, redact_text
+from app.security_testing.shared_rate import reserve_http_request
 from app.security_testing.target import TargetNormalizer, try_ip
 
 if TYPE_CHECKING:
@@ -137,6 +140,18 @@ class GatedHttpClient:
 
             self._engine.safety.acquire(current)
             try:
+                await reserve_http_request(
+                    http_budget_engine,
+                    session_id=self._engine.session.id,
+                    limits=limits,
+                    lab=self._engine.session.scope.lab_mode,
+                )
+                # A database reservation may wait behind other workers. Recheck
+                # revocable approvals before handing the request to transport.
+                if active and not self._engine.session.scope.lab_mode:
+                    self._engine.approvals.require(ApprovalKind.ENABLE_ACTIVE_TESTING)
+                if active and self._tool == "fuzzer":
+                    self._engine.approvals.require(ApprovalKind.ENABLE_FUZZING)
                 async with httpx.AsyncClient(
                     timeout=timeout_s,
                     follow_redirects=False,
@@ -148,6 +163,17 @@ class GatedHttpClient:
                         headers=connect_headers,
                         content=payload if payload else None,
                     )
+            except SafetyLimitExceededError as exc:
+                self._engine.audit.record(
+                    project=self._engine.project_id,
+                    target=current,
+                    scope_decision=decision.reason,
+                    tool=self._tool,
+                    action=f"{hop_method} admission denied",
+                    rate_limit_decision=str(exc),
+                    result="rate_limited",
+                )
+                raise
             except httpx.TimeoutException as exc:
                 return ToolExecutionResult(
                     tool=self._tool, state=ToolExecutionState.TIMEOUT, detail=str(exc)

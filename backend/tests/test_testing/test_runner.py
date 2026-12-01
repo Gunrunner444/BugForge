@@ -203,7 +203,8 @@ class TestLocalExecutor:
 
 
 class TestExecutorFactory:
-    def test_factory_returns_executor(self) -> None:
+    def test_factory_returns_executor(self, monkeypatch) -> None:
+        monkeypatch.setattr("shutil.which", lambda _: "/fixture/docker")
         from app.execution import ExecutorFactory
 
         executor = ExecutorFactory.create()

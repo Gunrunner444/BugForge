@@ -26,6 +26,7 @@ from app.schemas.discovery import (
     DiscoverySettingsResponse,
     TriggerDiscoveryRequest,
 )
+from app.security_testing.operator_auth import require_operator
 
 router = APIRouter(prefix="/discovery", tags=["Discovery"])
 logger = logging.getLogger(__name__)
@@ -147,6 +148,7 @@ async def _run_discovery_background(
     "/run",
     response_model=DiscoveryRunResponse,
     status_code=status.HTTP_202_ACCEPTED,
+    dependencies=[Depends(require_operator)],
 )
 async def trigger_discovery(
     request: TriggerDiscoveryRequest,

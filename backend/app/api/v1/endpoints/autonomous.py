@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.database import get_db
 from app.repositories.discovery_repo import AutonomousAnalysisRunRepository
 from app.schemas.discovery import AutonomousRunResponse, AutonomousRunsListResponse
+from app.security_testing.operator_auth import require_operator
 
 router = APIRouter(prefix="/autonomous", tags=["Autonomous Analysis"])
 logger = logging.getLogger(__name__)
@@ -56,6 +57,7 @@ async def get_autonomous_run(
     "/runs/{run_id}/cancel",
     response_model=AutonomousRunResponse,
     status_code=status.HTTP_200_OK,
+    dependencies=[Depends(require_operator)],
 )
 async def cancel_autonomous_run(
     run_id: UUID,

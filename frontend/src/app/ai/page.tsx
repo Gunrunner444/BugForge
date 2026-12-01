@@ -23,6 +23,7 @@ export default function AIPage() {
     response: string; duration_seconds: number; error: string | null;
   } | null>(null);
   const [testing, setTesting] = useState(false);
+  const [operatorToken, setOperatorToken] = useState("");
   const [refreshing, setRefreshing] = useState(false);
 
   async function loadStatus() {
@@ -32,6 +33,7 @@ export default function AIPage() {
       setStatus(s);
       setError(null);
     } catch (e) {
+      setStatus(null);
       setError(e instanceof Error ? e.message : "Failed to reach backend");
     } finally {
       setLoading(false);
@@ -47,11 +49,12 @@ export default function AIPage() {
     setTesting(true);
     setTestResult(null);
     try {
-      const r = await api.ai.test(testPrompt);
+      const r = await api.ai.test(testPrompt, status?.provider === "mock" ? undefined : operatorToken);
       setTestResult({ response: r.response, duration_seconds: r.duration_seconds, error: r.error });
     } catch (e) {
       setTestResult({ response: "", duration_seconds: 0, error: e instanceof Error ? e.message : "unknown error" });
     } finally {
+      setOperatorToken("");
       setTesting(false);
     }
   }
@@ -178,6 +181,15 @@ export default function AIPage() {
           {/* Test prompt */}
           <div className="rounded-lg border border-gray-200 bg-white p-6">
             <h2 className="text-sm font-semibold text-gray-700 mb-3">Test Connection</h2>
+            {status.provider !== "mock" && (
+              <label className="mb-3 block text-sm text-gray-700">
+                Operator token for this test
+                <input type="password" autoComplete="off" value={operatorToken}
+                  onChange={(event) => setOperatorToken(event.target.value)}
+                  className="mt-1 block w-full rounded-lg border border-gray-300 px-3 py-2" />
+                <span className="mt-1 block text-xs">Sending a prompt uses the configured provider and requires operator authorization.</span>
+              </label>
+            )}
             <div className="flex gap-2 mb-3">
               <input
                 type="text"

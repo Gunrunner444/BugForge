@@ -19,6 +19,8 @@ from uuid import UUID, uuid4
 
 import pytest
 
+from tests.conftest import OPERATOR_HEADERS
+
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
 
@@ -218,12 +220,15 @@ class TestDeliverySecurityConstraints:
         proj = await client.post(
             "/api/v1/projects",
             json={"name": f"GitHubTest_{uuid4().hex[:6]}", "repository_path": str(repo)},
+            headers=OPERATOR_HEADERS,
         )
         assert proj.status_code == 201
         project_id = proj.json()["id"]
 
         # Try to deliver a non-existent candidate — must be 404
-        resp = await client.post(f"/api/v1/projects/{project_id}/github/deliver/{uuid4()}")
+        resp = await client.post(
+            f"/api/v1/projects/{project_id}/github/deliver/{uuid4()}", headers=OPERATOR_HEADERS
+        )
         assert resp.status_code in (400, 404)
 
     async def test_deliver_requires_verified_decision(self, client: Any) -> None:
@@ -240,6 +245,7 @@ class TestDeliverySecurityConstraints:
         proj = await client.post(
             "/api/v1/projects",
             json={"name": f"GitHubDeliveryTest_{uuid4().hex[:6]}", "repository_path": str(repo)},
+            headers=OPERATOR_HEADERS,
         )
         project_id = proj.json()["id"]
 
@@ -282,7 +288,9 @@ class TestDeliverySecurityConstraints:
             await db.commit()
             candidate_id = pc.id
 
-        resp = await client.post(f"/api/v1/projects/{project_id}/github/deliver/{candidate_id}")
+        resp = await client.post(
+            f"/api/v1/projects/{project_id}/github/deliver/{candidate_id}", headers=OPERATOR_HEADERS
+        )
         # Must be rejected — not verified
         assert resp.status_code == 400
         assert "verified" in resp.json()["detail"].lower()
@@ -301,6 +309,7 @@ class TestDeliverySecurityConstraints:
         proj = await client.post(
             "/api/v1/projects",
             json={"name": f"InconclusiveTest_{uuid4().hex[:6]}", "repository_path": str(repo)},
+            headers=OPERATOR_HEADERS,
         )
         project_id = proj.json()["id"]
 
@@ -336,7 +345,9 @@ class TestDeliverySecurityConstraints:
             await db.commit()
             candidate_id = pc.id
 
-        resp = await client.post(f"/api/v1/projects/{project_id}/github/deliver/{candidate_id}")
+        resp = await client.post(
+            f"/api/v1/projects/{project_id}/github/deliver/{candidate_id}", headers=OPERATOR_HEADERS
+        )
         assert resp.status_code == 400
         assert "verified" in resp.json()["detail"].lower()
 
@@ -357,10 +368,12 @@ class TestDeliverySecurityConstraints:
         proj_a = await client.post(
             "/api/v1/projects",
             json={"name": f"ProjA_{uuid4().hex[:6]}", "repository_path": str(repo_a)},
+            headers=OPERATOR_HEADERS,
         )
         proj_b = await client.post(
             "/api/v1/projects",
             json={"name": f"ProjB_{uuid4().hex[:6]}", "repository_path": str(repo_b)},
+            headers=OPERATOR_HEADERS,
         )
         project_a_id = proj_a.json()["id"]
         project_b_id = proj_b.json()["id"]
@@ -397,7 +410,10 @@ class TestDeliverySecurityConstraints:
             candidate_id = pc.id
 
         # Try to deliver project_a's candidate via project_b's endpoint
-        resp = await client.post(f"/api/v1/projects/{project_b_id}/github/deliver/{candidate_id}")
+        resp = await client.post(
+            f"/api/v1/projects/{project_b_id}/github/deliver/{candidate_id}",
+            headers=OPERATOR_HEADERS,
+        )
         assert resp.status_code in (400, 404)
 
     async def test_verified_candidate_with_matching_hash_accepted(self, client: Any) -> None:
@@ -417,6 +433,7 @@ class TestDeliverySecurityConstraints:
         proj = await client.post(
             "/api/v1/projects",
             json={"name": f"VerifiedTest_{uuid4().hex[:6]}", "repository_path": str(repo)},
+            headers=OPERATOR_HEADERS,
         )
         project_id = proj.json()["id"]
 
@@ -456,7 +473,10 @@ class TestDeliverySecurityConstraints:
             "github_token",
             "ghp_fake_test_token",
         ):
-            resp = await client.post(f"/api/v1/projects/{project_id}/github/deliver/{candidate_id}")
+            resp = await client.post(
+                f"/api/v1/projects/{project_id}/github/deliver/{candidate_id}",
+                headers=OPERATOR_HEADERS,
+            )
 
         assert resp.status_code == 202
         data = resp.json()
@@ -480,6 +500,7 @@ class TestDeliverySecurityConstraints:
         proj = await client.post(
             "/api/v1/projects",
             json={"name": f"IdempotentTest_{uuid4().hex[:6]}", "repository_path": str(repo)},
+            headers=OPERATOR_HEADERS,
         )
         project_id = proj.json()["id"]
 
@@ -528,10 +549,12 @@ class TestDeliverySecurityConstraints:
             ),
         ):
             resp1 = await client.post(
-                f"/api/v1/projects/{project_id}/github/deliver/{candidate_id}"
+                f"/api/v1/projects/{project_id}/github/deliver/{candidate_id}",
+                headers=OPERATOR_HEADERS,
             )
             resp2 = await client.post(
-                f"/api/v1/projects/{project_id}/github/deliver/{candidate_id}"
+                f"/api/v1/projects/{project_id}/github/deliver/{candidate_id}",
+                headers=OPERATOR_HEADERS,
             )
 
         assert resp1.status_code == 202
@@ -551,6 +574,7 @@ class TestDeliverySecurityConstraints:
         proj = await client.post(
             "/api/v1/projects",
             json={"name": f"NoGHTest_{uuid4().hex[:6]}", "repository_path": str(repo)},
+            headers=OPERATOR_HEADERS,
         )
         project_id = proj.json()["id"]
 
@@ -575,7 +599,9 @@ class TestDeliverySecurityConstraints:
             await db.commit()
             candidate_id = pc.id
 
-        resp = await client.post(f"/api/v1/projects/{project_id}/github/deliver/{candidate_id}")
+        resp = await client.post(
+            f"/api/v1/projects/{project_id}/github/deliver/{candidate_id}", headers=OPERATOR_HEADERS
+        )
         assert resp.status_code == 400
         assert (
             "github" in resp.json()["detail"].lower()
@@ -613,6 +639,7 @@ class TestGitHubAPIEndpoints:
         proj = await client.post(
             "/api/v1/projects",
             json={"name": f"NoGH_{uuid4().hex[:6]}", "repository_path": "/tmp"},
+            headers=OPERATOR_HEADERS,
         )
         project_id = proj.json()["id"]
         resp = await client.get(f"/api/v1/projects/{project_id}/github")
@@ -622,6 +649,7 @@ class TestGitHubAPIEndpoints:
         proj = await client.post(
             "/api/v1/projects",
             json={"name": f"Deliveries_{uuid4().hex[:6]}", "repository_path": "/tmp"},
+            headers=OPERATOR_HEADERS,
         )
         project_id = proj.json()["id"]
         resp = await client.get(f"/api/v1/projects/{project_id}/github/deliveries")
@@ -636,11 +664,13 @@ class TestGitHubAPIEndpoints:
         proj = await client.post(
             "/api/v1/projects",
             json={"name": f"ConnTest_{uuid4().hex[:6]}", "repository_path": "/tmp"},
+            headers=OPERATOR_HEADERS,
         )
         project_id = proj.json()["id"]
         resp = await client.post(
             f"/api/v1/projects/{project_id}/github/connect",
             json={"owner": "octocat", "repo": "Hello-World"},
+            headers=OPERATOR_HEADERS,
         )
         # Without GITHUB_TOKEN configured this returns 400
         assert resp.status_code == 400
@@ -650,11 +680,13 @@ class TestGitHubAPIEndpoints:
         proj = await client.post(
             "/api/v1/projects",
             json={"name": f"ConnTest2_{uuid4().hex[:6]}", "repository_path": "/tmp"},
+            headers=OPERATOR_HEADERS,
         )
         project_id = proj.json()["id"]
         resp = await client.post(
             f"/api/v1/projects/{project_id}/github/connect",
             json={"owner": "owner/sub", "repo": "repo"},
+            headers=OPERATOR_HEADERS,
         )
         assert resp.status_code == 422  # Pydantic validation
 
@@ -662,9 +694,12 @@ class TestGitHubAPIEndpoints:
         proj = await client.post(
             "/api/v1/projects",
             json={"name": f"Disc_{uuid4().hex[:6]}", "repository_path": "/tmp"},
+            headers=OPERATOR_HEADERS,
         )
         project_id = proj.json()["id"]
-        resp = await client.delete(f"/api/v1/projects/{project_id}/github")
+        resp = await client.delete(
+            f"/api/v1/projects/{project_id}/github", headers=OPERATOR_HEADERS
+        )
         assert resp.status_code == 204
 
 
@@ -1031,6 +1066,7 @@ class TestSecurityInvariants:
         proj = await client.post(
             "/api/v1/projects",
             json={"name": f"Inv1_{uuid4().hex[:6]}", "repository_path": str(repo)},
+            headers=OPERATOR_HEADERS,
         )
         pid = proj.json()["id"]
 
@@ -1057,7 +1093,9 @@ class TestSecurityInvariants:
             await db.commit()
             cid = pc.id
 
-        resp = await client.post(f"/api/v1/projects/{pid}/github/deliver/{cid}")
+        resp = await client.post(
+            f"/api/v1/projects/{pid}/github/deliver/{cid}", headers=OPERATOR_HEADERS
+        )
         assert resp.status_code in (400, 404), (
             "Invariant 1: unverified candidate must not be deliverable"
         )
@@ -1075,6 +1113,7 @@ class TestSecurityInvariants:
         proj = await client.post(
             "/api/v1/projects",
             json={"name": f"Inv2_{uuid4().hex[:6]}", "repository_path": str(repo)},
+            headers=OPERATOR_HEADERS,
         )
         pid = proj.json()["id"]
 
@@ -1108,7 +1147,9 @@ class TestSecurityInvariants:
             await db.commit()
             cid = pc.id
 
-        resp = await client.post(f"/api/v1/projects/{pid}/github/deliver/{cid}")
+        resp = await client.post(
+            f"/api/v1/projects/{pid}/github/deliver/{cid}", headers=OPERATOR_HEADERS
+        )
         assert resp.status_code == 400
         assert "verified" in resp.json()["detail"].lower()
 
@@ -1125,6 +1166,7 @@ class TestSecurityInvariants:
         proj = await client.post(
             "/api/v1/projects",
             json={"name": f"Inv3_{uuid4().hex[:6]}", "repository_path": str(repo)},
+            headers=OPERATOR_HEADERS,
         )
         pid = proj.json()["id"]
 
@@ -1158,7 +1200,9 @@ class TestSecurityInvariants:
             await db.commit()
             cid = pc.id
 
-        resp = await client.post(f"/api/v1/projects/{pid}/github/deliver/{cid}")
+        resp = await client.post(
+            f"/api/v1/projects/{pid}/github/deliver/{cid}", headers=OPERATOR_HEADERS
+        )
         assert resp.status_code == 400
         assert "verified" in resp.json()["detail"].lower()
 
@@ -1190,6 +1234,7 @@ class TestSecurityInvariants:
         proj = await client.post(
             "/api/v1/projects",
             json={"name": f"Inv7_{uuid4().hex[:6]}", "repository_path": str(repo)},
+            headers=OPERATOR_HEADERS,
         )
         pid = proj.json()["id"]
 
@@ -1238,7 +1283,9 @@ class TestSecurityInvariants:
                 _noop,
             ),
         ):
-            resp = await client.post(f"/api/v1/projects/{pid}/github/deliver/{cid}")
+            resp = await client.post(
+                f"/api/v1/projects/{pid}/github/deliver/{cid}", headers=OPERATOR_HEADERS
+            )
 
         assert resp.status_code == 202
         data = resp.json()
@@ -1269,10 +1316,12 @@ class TestSecurityInvariants:
         proj_a = await client.post(
             "/api/v1/projects",
             json={"name": f"Inv9A_{uuid4().hex[:6]}", "repository_path": str(repo_a)},
+            headers=OPERATOR_HEADERS,
         )
         proj_b = await client.post(
             "/api/v1/projects",
             json={"name": f"Inv9B_{uuid4().hex[:6]}", "repository_path": str(repo_b)},
+            headers=OPERATOR_HEADERS,
         )
         pid_a, pid_b = proj_a.json()["id"], proj_b.json()["id"]
 
@@ -1307,7 +1356,9 @@ class TestSecurityInvariants:
             cid_a = pc_a.id
 
         # Try to deliver project A's candidate via project B's endpoint
-        resp = await client.post(f"/api/v1/projects/{pid_b}/github/deliver/{cid_a}")
+        resp = await client.post(
+            f"/api/v1/projects/{pid_b}/github/deliver/{cid_a}", headers=OPERATOR_HEADERS
+        )
         assert resp.status_code in (400, 404), (
             "Invariant 9: cross-project delivery must be rejected"
         )

@@ -33,6 +33,7 @@ from app.parsing.model import (
 from app.parsing.profiles import profile_for
 from app.parsing.solidity_types import canonical_solidity_type, is_dynamic_type
 from app.parsing.span import span_from_ts_node
+from app.parsing.treesitter import load_treesitter_language, native_parser_status
 
 _LOW_LEVEL = frozenset({"call", "delegatecall", "staticcall", "transfer", "send"})
 
@@ -41,27 +42,31 @@ def parse_solidity_source(file_path: Path, source: str) -> SyntaxGraph:
     graph = _from_treesitter(file_path, source)
     if graph is not None:
         return graph
-    return _profile_fallback(file_path, source, reason="native parser unavailable")
+    status = native_parser_status("solidity")
+    reason = (
+        status.reason if not status.available and status.reason else "native parser unavailable"
+    )
+    return _profile_fallback(file_path, source, reason=reason)
 
 
 def _from_treesitter(file_path: Path, source: str) -> SyntaxGraph | None:
+    language = load_treesitter_language("solidity")
+    if language is None:
+        return None
     try:
-        import tree_sitter_language_pack as pack
         from tree_sitter import Parser
-    except ImportError:
-        return None
-    try:
-        language = pack.get_language("solidity")
-    except (LookupError, OSError, ValueError):
-        return None
+
+        parser = Parser(language)  # type: ignore[arg-type]
+        raw = source.encode("utf-8", errors="replace")
+        tree = parser.parse(raw)
+        root_node = getattr(tree, "root_node", None)
+        if root_node is None:
+            return None
     except Exception:
         return None
-    parser = Parser(language)
-    raw = source.encode("utf-8", errors="replace")
-    tree = parser.parse(raw)
     builder = _Builder(file_path, source, raw)
-    builder.consume(tree.root_node)
-    has_error = bool(getattr(tree.root_node, "has_error", False))
+    builder.consume(root_node)
+    has_error = bool(getattr(root_node, "has_error", False))
     builder.graph.diagnostics = ParserDiagnostics(
         has_errors=has_error,
         error_count=1 if has_error else 0,

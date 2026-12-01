@@ -26,8 +26,8 @@ class CreateTestingSessionRequest(BaseModel):
     allow_active_testing: bool = False
     dry_run: bool = True
     allowed_methods: list[str] = Field(default_factory=lambda: ["GET", "HEAD", "OPTIONS"])
-    max_requests: int = 50
-    requests_per_second: float = 1.0
+    max_requests: int = Field(default=50, gt=0, le=100)
+    requests_per_second: float = Field(default=1.0, gt=0, le=5, allow_inf_nan=False)
 
 
 class ApprovalRequest(BaseModel):

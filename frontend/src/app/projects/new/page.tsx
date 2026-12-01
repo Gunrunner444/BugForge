@@ -2,13 +2,15 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { api } from "@/lib/api";
+import { ApiError, api } from "@/lib/api";
 
 export default function NewProjectPage() {
   const router = useRouter();
   const [name, setName] = useState("");
   const [path, setPath] = useState("");
   const [description, setDescription] = useState("");
+  const [operatorToken, setOperatorToken] = useState("");
+  const [authRequired, setAuthRequired] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -17,14 +19,27 @@ export default function NewProjectPage() {
     setError(null);
     setLoading(true);
     try {
-      const project = await api.projects.create({
-        name: name.trim(),
-        repository_path: path.trim(),
-        description: description.trim() || undefined,
-      });
+      const token = operatorToken.trim() || undefined;
+      const project = await api.projects.create(
+        {
+          name: name.trim(),
+          repository_path: path.trim(),
+          description: description.trim() || undefined,
+        },
+        token,
+      );
+      setOperatorToken("");
+      setAuthRequired(false);
       router.push(`/projects/${project.id}`);
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : "Unknown error");
+      if (err instanceof ApiError && err.status === 401) {
+        setAuthRequired(true);
+        setError(
+          "Operator authentication required (HTTP 401). Enter your local BUGFORGE_OPERATOR_TOKEN below and submit again.",
+        );
+      } else {
+        setError(err instanceof Error ? err.message : "Unknown error");
+      }
     } finally {
       setLoading(false);
     }
@@ -36,10 +51,11 @@ export default function NewProjectPage() {
 
       <form onSubmit={handleSubmit} className="bg-white border border-slate-200 rounded-xl p-6 shadow-sm space-y-4">
         <div>
-          <label className="block text-sm font-medium text-slate-700 mb-1">
+          <label htmlFor="project-name" className="block text-sm font-medium text-slate-700 mb-1">
             Project name <span className="text-red-500">*</span>
           </label>
           <input
+            id="project-name"
             type="text"
             required
             value={name}
@@ -50,10 +66,11 @@ export default function NewProjectPage() {
         </div>
 
         <div>
-          <label className="block text-sm font-medium text-slate-700 mb-1">
+          <label htmlFor="repository-path" className="block text-sm font-medium text-slate-700 mb-1">
             Repository path <span className="text-red-500">*</span>
           </label>
           <input
+            id="repository-path"
             type="text"
             required
             value={path}
@@ -67,10 +84,11 @@ export default function NewProjectPage() {
         </div>
 
         <div>
-          <label className="block text-sm font-medium text-slate-700 mb-1">
+          <label htmlFor="project-description" className="block text-sm font-medium text-slate-700 mb-1">
             Description
           </label>
           <textarea
+            id="project-description"
             rows={3}
             value={description}
             onChange={(e) => setDescription(e.target.value)}
@@ -79,8 +97,26 @@ export default function NewProjectPage() {
           />
         </div>
 
+        <div>
+          <label htmlFor="operator-token" className="block text-sm font-medium text-slate-700 mb-1">
+            Operator token {authRequired && <span className="text-red-500">*</span>}
+          </label>
+          <input
+            id="operator-token"
+            type="password"
+            autoComplete="off"
+            value={operatorToken}
+            onChange={(e) => setOperatorToken(e.target.value)}
+            placeholder="BUGFORGE_OPERATOR_TOKEN (not saved in browser storage)"
+            className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500"
+          />
+          <p className="text-xs text-slate-400 mt-1">
+            Sent only for this request via X-BugForge-Operator-Token and never stored in browser storage.
+          </p>
+        </div>
+
         {error && (
-          <div className="bg-red-50 border border-red-200 text-red-800 text-sm rounded-lg p-3">
+          <div role="alert" className="bg-red-50 border border-red-200 text-red-800 text-sm rounded-lg p-3">
             {error}
           </div>
         )}

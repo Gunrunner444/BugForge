@@ -85,7 +85,7 @@ class ReportIntentRecord:
     error: str | None = None
     last_payload: dict[str, Any] | None = None
     created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
-    updated_at: datetime = field(default_factory=lambda: datetime.now(UTC))
+    updated_at: datetime | None = field(default_factory=lambda: datetime.now(UTC))
 
     def snapshot(self) -> dict[str, Any]:
         return {
@@ -106,7 +106,7 @@ class ReportIntentRecord:
             "error": self.error,
             "assistant_output_is_evidence": False,
             "created_at": self.created_at.isoformat(),
-            "updated_at": self.updated_at.isoformat(),
+            "updated_at": self.updated_at.isoformat() if self.updated_at else None,
         }
 
 

@@ -163,6 +163,7 @@ def test_engine_configs_are_server_owned_and_offline() -> None:
 
 
 def test_registry_without_tools_is_honest(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(ea, "execution_enabled", lambda: True)
     monkeypatch.setattr(ea, "tool_path", lambda name: None)
     monkeypatch.setattr(ea, "tool_status", lambda: NO_TOOLS)
     entries = {e.name: e for e in engine_registry()}

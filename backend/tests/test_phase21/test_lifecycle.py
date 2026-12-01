@@ -719,7 +719,8 @@ def test_promotion_preserves_identity_and_lifecycle_fields() -> None:
     assert promoted.source_location == rich.source_location
     assert promoted.human_review_state is HumanReviewState.IN_REVIEW
     assert promoted.ai_analysis == "model hypothesis"
-    assert promoted.status is FindingStatus.CORROBORATED
+    # Navigational graph summaries are not trusted observations and must not self-corroborate.
+    assert promoted.status is FindingStatus.POTENTIAL
     reproduced = apply_reproduction(
         session,
         hyp,

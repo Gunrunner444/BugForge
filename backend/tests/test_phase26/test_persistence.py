@@ -108,16 +108,24 @@ def test_research_promotion_uses_the_session_project(tmp_path) -> None:
         source="http",
     )
     hyp.supporting_evidence_ids = (http.id,)
+    from app.domain.trusted_evidence import issue_for_finding
     from app.security_agent.promotion import promote_hypothesis
 
     promoted = promote_hypothesis(session, hyp)
     assert promoted is not None
     assert promoted.project_id == session.project_id
+    # Graph summary nodes remain navigational only and are not re-signed as trusted observations.
     trusted = [item for item in promoted.evidence.items if is_trusted_observation(item)]
-    assert trusted
-    assert trusted[0].metadata.get("project_id") == session.project_id
-    assert trusted[0].metadata.get("finding_id") == str(promoted.id)
-    assert trusted[0].metadata.get("observed_target") == semantic_target_identity(promoted)
+    assert not trusted
+    issued = issue_for_finding(
+        promoted,
+        Evidence(EvidenceKind.HTTP_RESPONSE, "http", "observed response"),
+        execution_id="exec-phase26-1",
+    )
+    assert is_trusted_observation(issued)
+    assert issued.metadata.get("project_id") == session.project_id
+    assert issued.metadata.get("finding_id") == str(promoted.id)
+    assert issued.metadata.get("observed_target") == semantic_target_identity(promoted)
 
 
 @pytest.mark.asyncio

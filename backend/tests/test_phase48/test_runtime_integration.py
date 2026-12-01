@@ -10,6 +10,7 @@ contract fixture is in tests/fixtures/runtime_image.
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -28,6 +29,10 @@ def _live() -> bool:
     return bool(_runtime_image()) and _docker_present() and _local_image()
 
 
+def _require_runtime_fixture() -> bool:
+    return os.environ.get("BUGFORGE_REQUIRE_RUNTIME_FIXTURE") == "1"
+
+
 def test_unavailable_runtime_is_reported_without_fabricating_success(tmp_path: Path) -> None:
     engine = RuntimeEngine()
     if _live():
@@ -41,8 +46,16 @@ def test_unavailable_runtime_is_reported_without_fabricating_success(tmp_path: P
     assert result.metadata["observation_status"] == "unavailable"
 
 
-@pytest.mark.skipif(not _live(), reason="UNAVAILABLE: no local Docker runtime image configured")
 def test_real_runtime_image_binds_the_requested_transaction(tmp_path: Path) -> None:
+    if not _live():
+        msg = (
+            "UNAVAILABLE: no local Docker runtime image configured "
+            "(set SECURITY_AGENT_RUNTIME_IMAGE to the locally built "
+            "backend/tests/fixtures/runtime_image fixture)"
+        )
+        if _require_runtime_fixture():
+            pytest.fail(msg)
+        pytest.skip(msg)
     result = RuntimeEngine().start_campaign(request(tmp_path))
     assert result.executed is True
     assert result.status is ResultStatus.INGESTED, result.oracle_explanation

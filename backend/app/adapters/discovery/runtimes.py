@@ -12,6 +12,7 @@ from app.adapters.discovery.external import (
     _executed,
     _proc_meta,
     _process_status,
+    host_discovery_tools_enabled,
 )
 from app.discovery.capabilities import EngineAvailability, EngineCapability
 from app.discovery.engine import AnalysisRequest
@@ -21,6 +22,13 @@ from app.discovery.results import DynamicResult, not_implemented_result
 
 class _RuntimeEngine(ExternalDiscoveryEngine):
     campaign_label = "test"
+
+    def start_campaign(self, request: AnalysisRequest) -> DynamicResult:
+        if self.build_command(request) is None:
+            return not_implemented_result(
+                self.engine_id, request.language, request.target, "campaign"
+            )
+        return super().start_campaign(request)
 
     def _start_campaign(self, request: AnalysisRequest) -> DynamicResult:
         built = self.build_command(request)
@@ -132,6 +140,8 @@ class NativeFuzzEngine(_RuntimeEngine):
         return frozenset({EngineCapability.FUZZING, EngineCapability.COVERAGE_FEEDBACK})
 
     def availability(self) -> EngineAvailability:
+        if not host_discovery_tools_enabled():
+            return EngineAvailability.UNAVAILABLE
         if tool_path("afl-fuzz") or tool_path("clang"):
             return EngineAvailability.AVAILABLE
         return EngineAvailability.UNAVAILABLE

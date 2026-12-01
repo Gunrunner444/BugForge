@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base
@@ -23,12 +23,12 @@ class GitHubRepository(Base):
     """
 
     __tablename__ = "github_repositories"
+    __table_args__ = (Index("ix_github_repositories_project_id", "project_id"),)
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     project_id: Mapped[UUID] = mapped_column(
         ForeignKey("projects.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
         unique=True,  # one GitHub repo per project
     )
     owner: Mapped[str] = mapped_column(String(255), nullable=False)

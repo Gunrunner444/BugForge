@@ -118,7 +118,12 @@ contract Acct {
 """
 
 
-def test_sources_that_reach_for_cheatcodes_are_refused_before_running() -> None:
+def test_sources_that_reach_for_cheatcodes_are_refused_before_running(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.core.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "bounty_stateful_execution", True)
     sources = {"Acct.sol": CHEATING}
     assert untrusted_cheatcode_use(sources)
     assert untrusted_cheatcode_use({"Acct.sol": VULNERABLE_INIT}) == ()
@@ -142,7 +147,7 @@ def test_a_tampered_bundle_with_cheatcodes_is_not_replayed(monkeypatch: pytest.M
     import app.discovery.bounty.stateful as st
 
     monkeypatch.setattr(st, "tool_status", lambda: ToolStatus("available", "available"))
-    monkeypatch.setattr(st, "execution_enabled", lambda: True)
+    monkeypatch.setattr("app.discovery.bounty.stateful.execution_enabled", lambda: True)
     bundle = {
         "source_hashes": {"Acct.sol": "d1"},
         "artifacts": {"test/VfcsHarness.t.sol": "vm.ffi(cmd);"},

@@ -33,6 +33,7 @@ from app.schemas.test_generation import (
     TestGenerationSessionResponse,
 )
 from app.schemas.test_run import PaginatedTestRunsResponse, TestRunResponse
+from app.security_testing.operator_auth import require_operator
 from app.services.analysis_service import AnalysisService
 from app.services.project_service import ProjectNotFoundError, ProjectService
 
@@ -54,7 +55,12 @@ def _project_to_response(project: Project) -> ProjectResponse:
     )
 
 
-@router.post("", response_model=ProjectResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "",
+    response_model=ProjectResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_operator)],
+)
 async def create_project(
     data: ProjectCreate,
     db: AsyncSession = Depends(get_db),
@@ -90,7 +96,11 @@ async def get_project(
     return _project_to_response(project)
 
 
-@router.delete("/{project_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/{project_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(require_operator)],
+)
 async def delete_project(
     project_id: UUID,
     db: AsyncSession = Depends(get_db),
@@ -106,6 +116,7 @@ async def delete_project(
     "/{project_id}/analyze",
     response_model=AnalysisResponse,
     status_code=status.HTTP_202_ACCEPTED,
+    dependencies=[Depends(require_operator)],
 )
 async def start_analysis(
     project_id: UUID,
@@ -197,6 +208,7 @@ async def list_project_analyses(
     "/{project_id}/tests/run",
     response_model=TestRunResponse,
     status_code=status.HTTP_202_ACCEPTED,
+    dependencies=[Depends(require_operator)],
 )
 async def start_test_run(
     project_id: UUID,
@@ -278,6 +290,7 @@ async def list_project_test_runs(
     "/{project_id}/debug",
     response_model=DebuggingSessionResponse,
     status_code=status.HTTP_202_ACCEPTED,
+    dependencies=[Depends(require_operator)],
 )
 async def start_debugging_session(
     project_id: UUID,
@@ -371,6 +384,7 @@ async def list_project_debugging_sessions(
     "/{project_id}/test-generation",
     response_model=TestGenerationSessionResponse,
     status_code=status.HTTP_202_ACCEPTED,
+    dependencies=[Depends(require_operator)],
 )
 async def start_test_generation(
     project_id: UUID,
@@ -466,6 +480,7 @@ async def list_project_generated_tests(
     "/{project_id}/reproduction",
     response_model=BugReproductionSessionResponse,
     status_code=status.HTTP_202_ACCEPTED,
+    dependencies=[Depends(require_operator)],
 )
 async def start_reproduction(
     project_id: UUID,
@@ -539,6 +554,7 @@ async def list_reproduction_sessions(
     "/{project_id}/repair",
     response_model=RepairSessionResponse,
     status_code=status.HTTP_202_ACCEPTED,
+    dependencies=[Depends(require_operator)],
 )
 async def start_repair(
     project_id: UUID,

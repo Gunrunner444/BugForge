@@ -29,7 +29,7 @@ export default function ProjectsPage() {
       <div className="flex items-center justify-between mb-6">
         <div>
           <h1 className="text-2xl font-bold text-slate-900">Projects</h1>
-          {!loading && (
+          {!loading && !error && (
             <p className="text-sm text-slate-500 mt-1">
               {total} project{total !== 1 ? "s" : ""}
             </p>

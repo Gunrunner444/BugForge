@@ -7,6 +7,7 @@ not the Docker integration test; that one is in test_runtime_integration.py.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import shlex
 from pathlib import Path
@@ -20,6 +21,13 @@ from tests.test_phase48.phase48_support import configure, document, request, row
 class _Process:
     def __init__(self, returncode: int) -> None:
         self.returncode = returncode
+        self.stdout = asyncio.StreamReader()
+        self.stderr = asyncio.StreamReader()
+        self.stdout.feed_eof()
+        self.stderr.feed_eof()
+
+    async def wait(self) -> int:
+        return self.returncode
 
     async def communicate(self) -> tuple[bytes, bytes]:
         return b"", b""

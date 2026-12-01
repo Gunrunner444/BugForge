@@ -41,7 +41,7 @@ import type {
   GitHubDelivery,
 } from "./types";
 
-const BASE_URL =
+export const BASE_URL =
   typeof window !== "undefined"
     ? (process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000")
     : (process.env.NEXT_PUBLIC_API_URL ?? "http://backend:8000");
@@ -118,9 +118,13 @@ export const api = {
 
     get: (id: string) => request<Project>(`/api/v1/projects/${id}`),
 
-    create: (data: { name: string; description?: string; repository_path: string }) =>
+    create: (
+      data: { name: string; description?: string; repository_path: string },
+      operatorToken?: string,
+    ) =>
       request<Project>("/api/v1/projects", {
         method: "POST",
+        headers: operatorToken ? { "X-BugForge-Operator-Token": operatorToken } : {},
         body: JSON.stringify(data),
       }),
 
@@ -372,10 +376,15 @@ export const api = {
   ai: {
     status: () => request<AIStatus>("/api/v1/ai/status"),
 
-    test: (prompt = "Reply with only the word: ok") =>
+    test: (prompt = "Reply with only the word: ok", operatorToken?: string) =>
       request<{ provider: string; model: string; response: string; duration_seconds: number; error: string | null }>(
         "/api/v1/ai/test",
-        { method: "POST", body: JSON.stringify({ prompt }) },
+        {
+          method: "POST",
+          redirect: "error",
+          headers: operatorToken ? { "X-BugForge-Operator-Token": operatorToken } : {},
+          body: JSON.stringify({ prompt }),
+        },
       ),
   },
 

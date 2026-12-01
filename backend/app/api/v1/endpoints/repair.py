@@ -15,6 +15,7 @@ from app.schemas.repair import (
     RepairSessionResponse,
 )
 from app.schemas.verification import VerificationResponse
+from app.security_testing.operator_auth import require_operator
 
 router = APIRouter(prefix="/repair", tags=["Automated Repair"])
 logger = logging.getLogger(__name__)
@@ -70,6 +71,7 @@ async def get_candidate(
     response_model=VerificationResponse,
     status_code=status.HTTP_202_ACCEPTED,
     summary="Start patch verification for a candidate",
+    dependencies=[Depends(require_operator)],
 )
 async def start_verification(
     session_id: UUID,

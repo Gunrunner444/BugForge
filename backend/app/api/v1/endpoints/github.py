@@ -16,6 +16,7 @@ from app.schemas.github import (
     GitHubDeliveryResponse,
     GitHubRepositoryResponse,
 )
+from app.security_testing.operator_auth import require_operator
 
 router = APIRouter(tags=["GitHub Integration"])
 logger = logging.getLogger(__name__)
@@ -70,6 +71,7 @@ def _delivery_response(d: object) -> GitHubDeliveryResponse:
     response_model=GitHubRepositoryResponse,
     status_code=status.HTTP_200_OK,
     summary="Connect a GitHub repository to a project",
+    dependencies=[Depends(require_operator)],
 )
 async def connect_github_repo(
     project_id: UUID,
@@ -132,6 +134,7 @@ async def get_github_repo(
     "/projects/{project_id}/github",
     status_code=status.HTTP_204_NO_CONTENT,
     summary="Disconnect the GitHub repository from a project",
+    dependencies=[Depends(require_operator)],
 )
 async def disconnect_github_repo(
     project_id: UUID,
@@ -153,6 +156,7 @@ async def disconnect_github_repo(
     response_model=GitHubDeliveryResponse,
     status_code=status.HTTP_202_ACCEPTED,
     summary="Deliver a verified patch candidate to GitHub",
+    dependencies=[Depends(require_operator)],
 )
 async def deliver_candidate(
     project_id: UUID,
