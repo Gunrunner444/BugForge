@@ -64,14 +64,22 @@ class DynamicResult:
         self.stderr = redact_text(self.stderr)
         self.crash = redact_text(self.crash)
         self.minimized_input = redact_text(self.minimized_input)
+        self.oracle_explanation = redact_text(self.oracle_explanation)
+        if "limitations" in self.metadata and self.metadata["limitations"]:
+            self.metadata = dict(self.metadata)
+            self.metadata["limitations"] = redact_text(str(self.metadata["limitations"]))
         if not self.timestamp:
             self.timestamp = datetime.now(UTC).isoformat()
 
     def to_evidence(self) -> Evidence:
         kind = _evidence_kind(self)
+        oracle = redact_text(self.oracle_explanation)
         summary = f"{self.engine} {self.status.value} executed={self.executed}"
-        if self.oracle_explanation:
-            summary = f"{summary}: {self.oracle_explanation}"
+        if oracle:
+            summary = f"{summary}: {oracle}"
+        extra_metadata = dict(self.metadata)
+        if extra_metadata.get("limitations"):
+            extra_metadata["limitations"] = redact_text(str(extra_metadata["limitations"]))
         return Evidence(
             kind=kind,
             source=self.engine,
@@ -91,15 +99,15 @@ class DynamicResult:
                 "function": self.function,
                 "provenance": self.provenance,
                 "timestamp": self.timestamp,
-                "oracle": self.oracle_explanation,
+                "oracle": oracle,
                 "oracle_kind": self.oracle_kind,
                 "economic_bound": str(self.metadata.get("bound", "false")),
                 "observation_class": self.metadata.get("observation_class", ""),
-                "crash": self.crash,
+                "crash": redact_text(self.crash),
                 "assertion": self.assertion,
                 "sanitizer": self.sanitizer,
                 **{key: str(value) for key, value in self.coverage.items()},
-                **self.metadata,
+                **extra_metadata,
                 "verified": "false",
             },
         )
