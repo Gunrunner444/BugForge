@@ -35,6 +35,8 @@ _CREDENTIAL_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("github_pat", re.compile(r"ghp_[A-Za-z0-9]{20,}")),
     ("github_fine_grained", re.compile(r"github_pat_[A-Za-z0-9_]{20,}")),
     ("slack_token", re.compile(r"xox[baprs]-[A-Za-z0-9-]{10,}")),
+    ("api_secret_key", re.compile(r"(?<![A-Za-z0-9_])sk-[A-Za-z0-9_-]{20,}")),
+    ("stripe_secret_key", re.compile(r"(?<![A-Za-z0-9_])sk_(?:live|test)_[A-Za-z0-9]{20,}")),
     ("password_assignment", re.compile(r"(?i)(password|passwd|pwd)\s*[:=]\s*\S+")),
     ("session_cookie", re.compile(r"(?i)(sessionid|connect\.sid|auth_token)=([^\s;]+)")),
     ("high_entropy_hex", re.compile(r"(?<![A-Fa-f0-9])[A-Fa-f0-9]{40,}(?![A-Fa-f0-9])")),

@@ -10,6 +10,8 @@ from app.discovery.capabilities import ResultStatus
 from app.domain.evidence import Evidence, EvidenceKind
 from app.security_testing.secrets import redact_text
 
+_PROTECTED_DIAGNOSTIC_KEYS = ("oracle", "crash", "limitations")
+
 
 @dataclass(frozen=True)
 class DynamicFinding:
@@ -64,44 +66,64 @@ class DynamicResult:
         self.stderr = redact_text(self.stderr)
         self.crash = redact_text(self.crash)
         self.minimized_input = redact_text(self.minimized_input)
+        self.oracle_explanation = redact_text(self.oracle_explanation)
+        if any(self.coverage.get(key) for key in _PROTECTED_DIAGNOSTIC_KEYS):
+            self.coverage = {
+                key: redact_text(str(value))
+                if key in _PROTECTED_DIAGNOSTIC_KEYS and value
+                else value
+                for key, value in self.coverage.items()
+            }
+        if any(self.metadata.get(key) for key in _PROTECTED_DIAGNOSTIC_KEYS):
+            self.metadata = {
+                key: redact_text(str(value))
+                if key in _PROTECTED_DIAGNOSTIC_KEYS and value
+                else value
+                for key, value in self.metadata.items()
+            }
         if not self.timestamp:
             self.timestamp = datetime.now(UTC).isoformat()
 
     def to_evidence(self) -> Evidence:
         kind = _evidence_kind(self)
+        oracle = redact_text(self.oracle_explanation)
+        crash = redact_text(self.crash)
         summary = f"{self.engine} {self.status.value} executed={self.executed}"
-        if self.oracle_explanation:
-            summary = f"{summary}: {self.oracle_explanation}"
+        if oracle:
+            summary = f"{summary}: {oracle}"
+        merged_metadata: dict[str, str] = {
+            "engine": self.engine,
+            "engine_version": self.engine_version,
+            "language": self.language,
+            "target": self.target,
+            "campaign_id": self.campaign_id,
+            "seed_id": self.seed_id,
+            "status": self.status.value,
+            "executed": str(self.executed).lower(),
+            "contract": self.contract,
+            "function": self.function,
+            "provenance": self.provenance,
+            "timestamp": self.timestamp,
+            "oracle_kind": self.oracle_kind,
+            "economic_bound": str(self.metadata.get("bound", "false")),
+            "observation_class": self.metadata.get("observation_class", ""),
+            "assertion": self.assertion,
+            "sanitizer": self.sanitizer,
+            **{key: str(value) for key, value in self.coverage.items()},
+            **{key: str(value) for key, value in self.metadata.items()},
+            "oracle": oracle,
+            "crash": crash,
+            "verified": "false",
+        }
+        if merged_metadata.get("limitations"):
+            merged_metadata["limitations"] = redact_text(merged_metadata["limitations"])
         return Evidence(
             kind=kind,
             source=self.engine,
             summary=summary[:500],
             details=redact_text(self.stdout or self.stderr)[:2000],
             artifact_path=self.source_file or None,
-            metadata={
-                "engine": self.engine,
-                "engine_version": self.engine_version,
-                "language": self.language,
-                "target": self.target,
-                "campaign_id": self.campaign_id,
-                "seed_id": self.seed_id,
-                "status": self.status.value,
-                "executed": str(self.executed).lower(),
-                "contract": self.contract,
-                "function": self.function,
-                "provenance": self.provenance,
-                "timestamp": self.timestamp,
-                "oracle": self.oracle_explanation,
-                "oracle_kind": self.oracle_kind,
-                "economic_bound": str(self.metadata.get("bound", "false")),
-                "observation_class": self.metadata.get("observation_class", ""),
-                "crash": self.crash,
-                "assertion": self.assertion,
-                "sanitizer": self.sanitizer,
-                **{key: str(value) for key, value in self.coverage.items()},
-                **self.metadata,
-                "verified": "false",
-            },
+            metadata=merged_metadata,
         )
 
 

@@ -754,3 +754,42 @@ def test_structured_json_subprocess_preserves_evm_logs_and_redacts_credentials(
         timeout=0.2,
     )
     assert timed_proc.timed_out and timed_report is None
+
+
+def test_r2a_bounded_subprocess_enforces_timeout_during_large_stdin(tmp_path: Path) -> None:
+    import time
+
+    from app.discovery.process import run_bounded_subprocess
+
+    # 1. Delayed reader must time out near the requested deadline instead of blocking stdin.write.
+    started = time.monotonic()
+    delayed = run_bounded_subprocess(
+        [sys.executable, "-c", "import sys, time; time.sleep(0.65); sys.stdin.read()"],
+        cwd=tmp_path,
+        stdin="x" * (1024 * 1024),
+        timeout=0.10,
+    )
+    elapsed = time.monotonic() - started
+    assert delayed.started and delayed.timed_out and delayed.return_code is None
+    assert elapsed < 0.50
+
+    # 2. Responsive reader receives full multi-chunk stdin cleanly without deadlocking.
+    payload = "a" * (512 * 1024)
+    echoed = run_bounded_subprocess(
+        [sys.executable, "-c", "import sys; sys.stdout.write(str(len(sys.stdin.read())))"],
+        cwd=tmp_path,
+        stdin=payload,
+        timeout=5.0,
+    )
+    assert echoed.started and not echoed.timed_out and echoed.return_code == 0
+    assert echoed.stdout == str(len(payload))
+
+    # 3. Child exiting before reading large stdin handles EPIPE cleanly without erroring.
+    early_exit = run_bounded_subprocess(
+        [sys.executable, "-c", "print('done')"],
+        cwd=tmp_path,
+        stdin="z" * (1024 * 1024),
+        timeout=5.0,
+    )
+    assert early_exit.started and not early_exit.timed_out and early_exit.return_code == 0
+    assert early_exit.stdout.strip() == "done"

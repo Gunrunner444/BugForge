@@ -569,37 +569,51 @@ def _contract_profiles(graph: SyntaxGraph) -> tuple[dict[str, str], dict[str, st
             fields = _fields(event.extra)
             contract = fields.get("contract", "")
             methods.setdefault(contract, set()).add(fields.get("function", "").lower())
-    kinds: dict[str, str] = {}
-    confidence: dict[str, str] = {}
+    direct_kinds: dict[str, str] = {}
+    direct_confidence: dict[str, str] = {}
     for name in set(bases) | set(methods):
         lowered = name.lower()
         if lowered in _TOKEN_NAMES:
-            kinds[name] = _TOKEN_NAMES[lowered]
-            confidence[name] = "strong"
+            direct_kinds[name] = _TOKEN_NAMES[lowered]
+            direct_confidence[name] = "strong"
         owned = {item.lower() for item in methods.get(name, set())}
         if {"transfer", "balanceof"} <= owned and owned & (
             _ERC20_METHODS - {"transfer", "balanceof"}
         ):
-            kinds.setdefault(name, "erc20")
-            confidence.setdefault(name, "structural")
+            direct_kinds.setdefault(name, "erc20")
+            direct_confidence.setdefault(name, "structural")
         if {"safetransferfrom", "balanceof"} <= owned and "ownerof" in owned:
-            kinds.setdefault(name, "erc721")
-            confidence.setdefault(name, "structural")
-    changed = True
-    while changed:
-        changed = False
-        for name, parents in bases.items():
-            for parent in parents:
+            direct_kinds.setdefault(name, "erc721")
+            direct_confidence.setdefault(name, "structural")
+
+    # Resolve each contract's reachable direct token kinds via cycle-safe
+    # ancestor traversal so conflicting multiple inheritance terminates and
+    # produces identical results for every contract and descendant regardless
+    # of declaration order.
+    kinds: dict[str, str] = {}
+    confidence: dict[str, str] = {}
+    for name in set(bases) | set(methods):
+        found_kinds: set[str] = set()
+        strong = False
+        visited: set[str] = set()
+        stack = [name]
+        while stack:
+            current = stack.pop()
+            if current in visited:
+                continue
+            visited.add(current)
+            own_kind = direct_kinds.get(current) or _TOKEN_NAMES.get(current.lower(), "")
+            if own_kind:
+                found_kinds.add(own_kind)
+                if current.lower() in _TOKEN_NAMES or direct_confidence.get(current) == "strong":
+                    strong = True
+            for parent in bases.get(current, ()):
                 parent_name = re.sub(r"\(.*", "", parent).strip()
-                kind = kinds.get(parent_name) or _TOKEN_NAMES.get(parent_name.lower(), "")
-                if not kind or kinds.get(name) == kind:
-                    continue
-                kinds[name] = kind
-                parent_confidence = confidence.get(parent_name, "strong")
-                if parent_name.lower() in _TOKEN_NAMES:
-                    parent_confidence = "strong"
-                confidence[name] = parent_confidence
-                changed = True
+                if parent_name and parent_name not in visited:
+                    stack.append(parent_name)
+        if len(found_kinds) == 1:
+            kinds[name] = next(iter(found_kinds))
+            confidence[name] = "strong" if strong else "structural"
     return kinds, confidence
 
 
